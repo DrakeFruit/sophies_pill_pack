@@ -20,10 +20,6 @@ public sealed class PillPlayer : Component
 	[Sync( SyncFlags.FromHost )]
 	public string ActivePillId { get; set; } = "";
 
-	/// <summary>Host: true while a jump-attack lunge is playing / in flight.</summary>
-	[Sync( SyncFlags.FromHost )]
-	public bool IsLeaping { get; set; }
-
 	public bool IsMorphed
 	{
 		get { return !string.IsNullOrEmpty( ActivePillId ); }
@@ -33,6 +29,9 @@ public sealed class PillPlayer : Component
 	{
 		get { return PillRegistry.Get( ActivePillId ); }
 	}
+
+	/// <summary>The visible pill model, if one has loaded.</summary>
+	public SkinnedModelRenderer PuppetRenderer => _puppetRenderer;
 
 	// Host-only saved player state, restored when the pill ends.
 	float _savedHealth = 100f;
@@ -55,19 +54,11 @@ public sealed class PillPlayer : Component
 	GameObject _puppet;
 	SkinnedModelRenderer _puppetRenderer;
 	Graph _clipGraph;
+	GameObject _behaviorObject;
+	PillBehavior _behavior;
 	PillDefinition _activeDef;
-	TimeSince _lastVoiceClick;
 	bool _bodyWasEnabled = true;
 	GameObject _inventoryHudObject;
-
-	// Jump-attack lunge / bite state.
-	bool _canBite;
-	bool _lungeAirborne;
-	bool _lungeLeftGround;
-	TimeSince _leapStart;
-	float _leapClipDuration = 1f;
-	bool _leapResetPending;
-	bool _wasLeapingForAnim;
 
 	protected override void OnStart()
 	{
@@ -94,49 +85,51 @@ public sealed class PillPlayer : Component
 		RestoreHost();
 	}
 
-	/// <summary>Owner asks the host to start a lunge (jump attack).</summary>
-	[Rpc.Host]
-	public void RequestLunge()
+	/// <summary>Submit an action string to this pill's attached behavior on the host.</summary>
+	public void SubmitBehaviorAction( string action )
 	{
-		if ( Rpc.Caller != Network.Owner ) return;
+		if ( string.IsNullOrWhiteSpace( action ) || !IsMorphed )
+			return;
 
-		var def = ActivePill;
-		if ( def == null || def.LungeForward <= 0f ) return;
-		if ( IsLeaping || _canBite ) return;
-
-		IsLeaping = true;
-		_canBite = true;
-		_leapStart = 0f;
-
-		if ( !string.IsNullOrEmpty( def.JumpSound ) )
-			BroadcastVoice( def.JumpSound );
+		if ( Networking.IsHost )
+			DispatchBehaviorAction( action );
+		else
+			RequestBehaviorAction( action );
 	}
 
-	/// <summary>Owner tells the host the lunge has landed.</summary>
 	[Rpc.Host]
-	public void RequestLanded()
+	public void RequestBehaviorAction( string action )
 	{
-		if ( Rpc.Caller != Network.Owner ) return;
+		if ( Rpc.Caller != Network.Owner || string.IsNullOrWhiteSpace( action ) || !IsMorphed )
+			return;
 
-		_canBite = false;
-		IsLeaping = false;
+		DispatchBehaviorAction( action );
 	}
 
-	/// <summary>Left click while morphed: play one of the pill's voice lines.</summary>
-	[Rpc.Host]
-	public void RequestAttack()
+	void DispatchBehaviorAction( string action )
 	{
-		if ( Rpc.Caller != Network.Owner ) return;
+		if ( _behavior.IsValid() )
+			_behavior.HandlePillAction( action );
+	}
 
-		if ( _lastVoiceClick < 0.4f ) return;
+	/// <summary>Play a behavior-selected sound to all peers. Must be called on the host.</summary>
+	public void PlayBehaviorSound( string soundPath )
+	{
+		if ( !Networking.IsHost || string.IsNullOrEmpty( soundPath ) )
+			return;
 
-		var def = ActivePill;
-		if ( def == null || def.VoiceLines == null || def.VoiceLines.Length == 0 ) return;
+		BroadcastBehaviorSound( soundPath, GetCurrentWorldPosition() );
+	}
 
-		_lastVoiceClick = 0f;
+	Vector3 GetCurrentWorldPosition()
+	{
+		if ( Controller.IsValid() && Controller.Body.IsValid() )
+			return Controller.Body.WorldPosition;
 
-		var index = Random.Shared.Next( 0, def.VoiceLines.Length );
-		BroadcastVoice( def.VoiceLines[index] );
+		if ( Player.IsValid() )
+			return Player.WorldPosition;
+
+		return GameObject.WorldPosition;
 	}
 
 	// ---------------------------------------------------------------------
@@ -170,8 +163,6 @@ public sealed class PillPlayer : Component
 			Player.Health = def.Health.Value;
 		}
 
-		if ( !string.IsNullOrEmpty( def.MorphVoice ) )
-			BroadcastVoice( def.MorphVoice );
 	}
 
 	void RestoreHost()
@@ -201,11 +192,11 @@ public sealed class PillPlayer : Component
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
-	void BroadcastVoice( string soundPath )
+	void BroadcastBehaviorSound( string soundPath, Vector3 position )
 	{
 		if ( string.IsNullOrEmpty( soundPath ) ) return;
 
-		Sound.Play( soundPath, GameObject.WorldPosition + Vector3.Up * 50f );
+		Sound.Play( soundPath, position + Vector3.Up * 50f );
 	}
 
 	// ---------------------------------------------------------------------
@@ -285,7 +276,59 @@ public sealed class PillPlayer : Component
 		else
 			BuildModelPuppet( def );
 
+		AttachBehavior( def );
 		HideNonPuppetRenderers();
+	}
+
+	void AttachBehavior( PillDefinition def )
+	{
+		if ( string.IsNullOrWhiteSpace( def.BehaviorClass ) )
+			return;
+
+		var type = TypeLibrary.GetType( def.BehaviorClass );
+		if ( type == null )
+		{
+			Log.Warning( $"Pill '{def.ResourceName}': behavior class '{def.BehaviorClass}' was not found." );
+			return;
+		}
+
+		var behaviorObject = new GameObject( GameObject, true, "PillBehavior" );
+		PillBehavior behavior = null;
+		try
+		{
+			// TypeDescription.TargetType is not exposed by the .csx runtime. Create through the
+			// component collection and validate by casting to our behavior base instead.
+			behavior = behaviorObject.Components.Create( type ) as PillBehavior;
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( $"Pill '{def.ResourceName}': couldn't create behavior '{def.BehaviorClass}': {e.Message}" );
+			behaviorObject.Destroy();
+			return;
+		}
+
+		if ( behavior == null )
+		{
+			Log.Warning( $"Pill '{def.ResourceName}': behavior '{def.BehaviorClass}' must derive from PillBehavior." );
+			behaviorObject.Destroy();
+			return;
+		}
+
+		_behaviorObject = behaviorObject;
+		_behavior = behavior;
+		behavior.AttachTo( this );
+	}
+
+	void ClearBehavior()
+	{
+		if ( _behavior.IsValid() )
+			_behavior.DetachFromPill();
+
+		if ( _behaviorObject.IsValid() )
+			_behaviorObject.Destroy();
+
+		_behavior = null;
+		_behaviorObject = null;
 	}
 
 	void SaveBaseState()
@@ -303,19 +346,24 @@ public sealed class PillPlayer : Component
 		_baseDuckButton = Controller.DuckButton;
 		_originalRenderer = Controller.Renderer;
 
-		_inventory = Player.GetComponent<PlayerInventory>();
+		// Include disabled components so an already-morphed player can recover from earlier builds
+		// that disabled PlayerInventory wholesale.
+		_inventory = Player.GetComponent<PlayerInventory>( true );
 		_hiddenWeapon = null;
 		_bodyWasEnabled = Player.Body.IsValid() && Player.Body.Enabled;
 	}
 
 	/// <summary>
-	/// The pill can't hold weapons: switch the player's inventory component off (so weapons stop
-	/// firing and accepting input) and hide the currently held weapon. Re-enabling it on exit gives
-	/// back the exact same hotbar, ammo and active weapon.
+	/// Keep the inventory component enabled so Sandbox systems can still query it (for example,
+	/// ToolsTab calls Player.GetWeapon<Toolgun>()). The active weapon itself is disabled, while
+	/// PillSystem cancels pickup, switch, and drop events. This preserves the inventory data intact.
 	/// </summary>
 	void HideInventory()
 	{
 		if ( !_inventory.IsValid() ) return;
+
+		// Keep it queryable by Sandbox systems; weapon switching/pickup/drop are blocked by PillSystem.
+		_inventory.Enabled = true;
 
 		var active = _inventory.ActiveWeapon;
 		if ( active.IsValid() )
@@ -324,8 +372,6 @@ public sealed class PillPlayer : Component
 			if ( active.GameObject.IsValid() && active.GameObject.Enabled )
 				active.GameObject.Enabled = false;
 		}
-
-		_inventory.Enabled = false;
 	}
 
 	void ShowInventory()
@@ -341,18 +387,14 @@ public sealed class PillPlayer : Component
 
 	void ClearPresentation()
 	{
+		ClearBehavior();
+
 		if ( _puppet.IsValid() )
 			_puppet.Destroy();
 
 		_puppet = null;
 		_puppetRenderer = null;
 		_activeDef = null;
-		_canBite = false;
-		_lungeAirborne = false;
-		_lungeLeftGround = false;
-		_leapResetPending = false;
-		_wasLeapingForAnim = false;
-		if ( Networking.IsHost ) IsLeaping = false;
 
 		if ( _clipGraph != null )
 		{
@@ -389,6 +431,17 @@ public sealed class PillPlayer : Component
 
 	protected override void OnDestroy()
 	{
+		ClearBehavior();
+
+		if ( _puppet.IsValid() )
+			_puppet.Destroy();
+
+		if ( _clipGraph != null )
+		{
+			_clipGraph.Dispose();
+			_clipGraph = null;
+		}
+
 		// Never leave the local weapon HUD switched off if this component goes away mid-pill.
 		if ( _inventoryHudObject.IsValid() )
 			_inventoryHudObject.Enabled = true;
@@ -542,35 +595,13 @@ public sealed class PillPlayer : Component
 				return;
 			}
 
-			Clip jump = null;
-			if ( !string.IsNullOrEmpty( def.JumpClip ) )
-				jump = Clip.Load( basePath + "/" + def.JumpClip.ToLowerInvariant() + ".anim" );
-
 			var builder = Graph.Builder;
 			if ( skeleton != null ) builder.WithSkeleton( skeleton );
 
-			// All control parameters must be declared before any graph nodes are added.
 			var speed = builder.FloatParameter( "speed", 0f, 1f );
-
-			GraphBuilder.Node leap = null;
-			GraphBuilder.Node leapReset = null;
-			if ( jump != null )
-			{
-				_leapClipDuration = jump.Duration > 0f ? jump.Duration : 1f;
-				leap = builder.FloatParameter( "leap", 0f, 1f );
-				leapReset = builder.BoolParameter( "leap_reset" );
-			}
-
 			var idleNode = builder.Clip( idle, new GraphBuilder.ClipSettings { Looping = true } );
 			var moveNode = builder.Clip( move, new GraphBuilder.ClipSettings { Looping = true } );
 			var pose = builder.Blend( idleNode, moveNode, speed );
-
-			// Optional one-shot leap (jump attack) layer, restarted with the "leap_reset" pulse.
-			if ( jump != null )
-			{
-				var jumpNode = builder.Clip( jump, new GraphBuilder.ClipSettings { Looping = false, ResetTime = leapReset } );
-				pose = builder.Blend( pose, jumpNode, leap );
-			}
 
 			_clipGraph = builder.Create( pose, "pill_" + def.ResourceName );
 			renderer.Animation.Graph = _clipGraph;
@@ -580,6 +611,22 @@ public sealed class PillPlayer : Component
 		{
 			Log.Warning( $"Pill '{def.ResourceName}': could not build animation graph: {e.Message}" );
 		}
+	}
+
+	/// <summary>Replace the generic locomotion graph with a behavior-owned animation graph.</summary>
+	public void SetPuppetAnimationGraph( Graph graph )
+	{
+		if ( _clipGraph != null )
+		{
+			_clipGraph.Dispose();
+			_clipGraph = null;
+		}
+
+		if ( graph == null || !_puppetRenderer.IsValid() )
+			return;
+
+		_puppetRenderer.Animation.Graph = graph;
+		_puppetRenderer.UseAnimGraph = true;
 	}
 
 	protected override void OnUpdate()
@@ -603,28 +650,19 @@ public sealed class PillPlayer : Component
 			}
 		}
 
-		if ( !IsProxy && _activeDef != null )
+		if ( _behavior.IsValid() )
 		{
-			if ( _activeDef.LungeForward > 0f && Input.Pressed( "jump" ) && Controller.IsOnGround && !IsLeaping && !_lungeAirborne )
-				DoLunge( _activeDef );
-
-			if ( _lungeAirborne )
+			if ( !IsProxy )
 			{
-				if ( !Controller.IsOnGround )
-				{
-					_lungeLeftGround = true;
-				}
-				else if ( _lungeLeftGround )
-				{
-					_lungeAirborne = false;
-					_lungeLeftGround = false;
-					RequestLanded();
-				}
-			}
-		}
+				if ( Input.Pressed( "jump" ) )
+					_behavior.HandlePillInput( "jump" );
 
-		if ( !IsProxy && Input.Pressed( "attack1" ) )
-			RequestAttack();
+				if ( Input.Pressed( "attack1" ) )
+					_behavior.HandlePillInput( "attack1" );
+			}
+
+			_behavior.UpdatePillBehavior();
+		}
 
 		if ( _clipGraph == null || !_puppetRenderer.IsValid() ) return;
 
@@ -635,96 +673,11 @@ public sealed class PillPlayer : Component
 		var speed = Math.Clamp( horizontal / MathF.Max( 1f, def.MoveClipSpeed ), 0f, 1f );
 		var parameters = _puppetRenderer.Animation.Parameters;
 		parameters.TrySet( "speed", speed );
-
-		if ( !string.IsNullOrEmpty( def.JumpClip ) )
-		{
-			if ( IsLeaping != _wasLeapingForAnim )
-			{
-				_wasLeapingForAnim = IsLeaping;
-				if ( IsLeaping )
-				{
-					parameters.TrySet( "leap_reset", true );
-					_leapResetPending = true;
-				}
-			}
-			else if ( _leapResetPending )
-			{
-				_leapResetPending = false;
-				parameters.TrySet( "leap_reset", false );
-			}
-
-			parameters.TrySet( "leap", IsLeaping ? 1f : 0f );
-		}
-	}
-
-	void DoLunge( PillDefinition def )
-	{
-		var forward = Rotation.FromYaw( Controller.EyeAngles.yaw ).Forward;
-		var velocity = forward * def.LungeForward + Vector3.Up * def.LungeUp;
-
-		// Use the controller's own launch so it stops grounding/braking us for the takeoff.
-		// Setting Body.Velocity directly let ground friction kill the hop within a tick.
-		Controller.Jump( velocity );
-
-		_lungeAirborne = true;
-		_lungeLeftGround = false;
-		RequestLunge();
 	}
 
 	protected override void OnFixedUpdate()
 	{
-		if ( !Networking.IsHost ) return;
-		if ( !_canBite && !IsLeaping ) return;
-
-		var def = ActivePill;
-		if ( def == null )
-		{
-			_canBite = false;
-			IsLeaping = false;
-			return;
-		}
-
-		// The leap clip ending (or a lunge that somehow never lands) ends the flight state.
-		if ( IsLeaping && _leapStart > MathF.Max( 0.2f, _leapClipDuration ) )
-			IsLeaping = false;
-
-		if ( _leapStart > 2.5f )
-		{
-			_canBite = false;
-			IsLeaping = false;
-		}
-
-		if ( !_canBite ) return;
-		TryBite( def );
-	}
-
-	void TryBite( PillDefinition def )
-	{
-		if ( def.BiteDamage <= 0f ) return;
-
-		var eyePos = Player.WorldPosition + Vector3.Up * MathF.Max( 8f, Controller.BodyHeight * 0.6f );
-		var direction = Controller.EyeAngles.ToRotation().Forward;
-		var to = eyePos + direction * 5f + Vector3.Down * 5f;
-
-		var trace = Scene.Trace.Box( new Vector3( 8f, 8f, 8f ), eyePos, to )
-			.IgnoreGameObjectHierarchy( GameObject.Root )
-			.WithoutTags( "trigger" )
-			.Run();
-
-		if ( !trace.Hit || trace.GameObject == null ) return;
-
-		var damageable = trace.GameObject.GetComponentInParent<Component.IDamageable>();
-		if ( damageable == null ) return;
-
-		_canBite = false;
-
-		if ( !string.IsNullOrEmpty( def.BiteSound ) )
-			BroadcastVoice( def.BiteSound );
-
-		var info = new DamageInfo( def.BiteDamage, GameObject, GameObject );
-		info.Position = trace.HitPosition;
-		info.Origin = eyePos;
-		info.Tags.Add( "melee" );
-		damageable.OnDamage( info );
+		if ( _behavior.IsValid() )
+			_behavior.FixedUpdatePillBehavior();
 	}
 }

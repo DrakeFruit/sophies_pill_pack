@@ -57,6 +57,12 @@ public sealed class PillDefinition : GameResource
 	/// <summary>Mount that has to be mounted for <see cref="ModelPath"/> to load, such as "gmod". Null if none.</summary>
 	public string RequiredMount { get; set; }
 
+	/// <summary>
+	/// TypeLibrary name of a <see cref="PillBehavior"/> component to attach while this pill is active.
+	/// Behavior-specific code and settings belong in that component, not in this shared resource.
+	/// </summary>
+	public string BehaviorClass { get; set; }
+
 	// Stat overrides. Null keeps the base player's value.
 
 	/// <summary>Max health while morphed. The player's health is restored on exit.</summary>
@@ -74,12 +80,6 @@ public sealed class PillDefinition : GameResource
 	/// <summary>Makes the local player use the third person camera while morphed.</summary>
 	public bool ThirdPerson { get; set; } = true;
 
-	/// <summary>Voice line played (for everyone) when this pill is applied.</summary>
-	public string MorphVoice { get; set; }
-
-	/// <summary>Voice lines played at random when the player attacks (left click) while morphed.</summary>
-	public string[] VoiceLines { get; set; }
-
 	/// <summary>
 	/// Clips for mounted Source 1 models that have no built-in anim graph. A graph is built at runtime
 	/// blending <see cref="IdleClip"/> into <see cref="MoveClip"/> using the "speed" parameter.
@@ -89,24 +89,6 @@ public sealed class PillDefinition : GameResource
 
 	/// <summary>Horizontal speed at which the move clip is fully blended in.</summary>
 	public float MoveClipSpeed { get; set; } = 100f;
-
-	/// <summary>Clip played when the pill lunges (jump attack), if any.</summary>
-	public string JumpClip { get; set; }
-
-	/// <summary>Forward velocity added by a lunge (jump), in units per second. 0 disables lunging.</summary>
-	public float LungeForward { get; set; }
-
-	/// <summary>Upward velocity of a lunge, in units per second.</summary>
-	public float LungeUp { get; set; }
-
-	/// <summary>Damage dealt by a bite while airborne after a lunge. 0 disables biting.</summary>
-	public float BiteDamage { get; set; }
-
-	/// <summary>Sound played when lunging.</summary>
-	public string JumpSound { get; set; }
-
-	/// <summary>Sound played on a successful bite.</summary>
-	public string BiteSound { get; set; }
 
 	/// <summary>Third person boom length while morphed. 0 keeps the player's own camera offset.</summary>
 	public float CameraDistance { get; set; }

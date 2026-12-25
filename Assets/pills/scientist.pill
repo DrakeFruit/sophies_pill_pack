@@ -1,5 +1,6 @@
 {
   "Pack": "Half-Life",
+  "BehaviorClass": "ScientistPillBehavior",
   "Name": "Scientist",
   "Description": "A nervous Black Mesa scientist, under your control.",
   "Icon": "science",
@@ -13,13 +14,5 @@
   "RunSpeed": 85,
   "JumpSpeed": 0,
   "CanDuck": false,
-  "ThirdPerson": true,
-  "MorphVoice": "sounds/npc/darren/idle.sound",
-  "VoiceLines": [
-    "sounds/npc/darren/idle.sound",
-    "sounds/npc/darren/scared.sound",
-    "sounds/npc/darren/stay.sound",
-    "sounds/npc/darren/follow.sound",
-    "sounds/npc/darren/stuck.sound"
-  ]
+  "ThirdPerson": true
 }
