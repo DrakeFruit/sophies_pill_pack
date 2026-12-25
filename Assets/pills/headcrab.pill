@@ -1,0 +1,29 @@
+{
+  "Pack": "Half-Life",
+  "Name": "Headcrab",
+  "Description": "A classic headcrab. Low to the ground, quick, and squishy.",
+  "Icon": "pest_control",
+  "IconTexture": null,
+  "AutoThumbnail": true,
+  "PuppetPrefab": {
+    "Id": "0a38d9ad-0424-42a7-b8cb-f0bb0e3df380",
+    "Path": "pills/headcrab_puppet.prefab"
+  },
+  "ModelPath": "mount://gmod/models/headcrabclassic.mdl.vmdl",
+  "RequiredMount": "gmod",
+  "Health": 10,
+  "WalkSpeed": 110,
+  "RunSpeed": 260,
+  "JumpSpeed": 420,
+  "BodyHeight": 24,
+  "BodyRadius": 12,
+  "CanDuck": true,
+  "ThirdPerson": true,
+  "MorphVoice": "mount://gmod/sounds/events/k_lab.headcrabalert.sound",
+  "VoiceLines": [],
+  "IdleClip": "Idle01",
+  "MoveClip": "Run1",
+  "MoveClipSpeed": 200,
+  "__references": [],
+  "__version": 0
+}

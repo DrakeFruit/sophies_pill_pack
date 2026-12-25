@@ -1,0 +1,25 @@
+{
+  "Pack": "Half-Life",
+  "Name": "Scientist",
+  "Description": "A nervous Black Mesa scientist, under your control.",
+  "Icon": "science",
+  "AutoThumbnail": true,
+  "PuppetPrefab": {
+    "Id": "a3acd691-009f-4d70-a8ad-ce5afd91ef7e",
+    "Path": "pills/scientist_puppet.prefab"
+  },
+  "Health": 20,
+  "WalkSpeed": 85,
+  "RunSpeed": 85,
+  "JumpSpeed": 0,
+  "CanDuck": false,
+  "ThirdPerson": true,
+  "MorphVoice": "sounds/npc/darren/idle.sound",
+  "VoiceLines": [
+    "sounds/npc/darren/idle.sound",
+    "sounds/npc/darren/scared.sound",
+    "sounds/npc/darren/stay.sound",
+    "sounds/npc/darren/follow.sound",
+    "sounds/npc/darren/stuck.sound"
+  ]
+}

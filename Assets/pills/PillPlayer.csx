@@ -34,19 +34,16 @@ public sealed class PillPlayer : Component
 	float _savedHealth = 100f;
 	float _savedMaxHealth = 100f;
 	bool _hasSavedHealth;
-	readonly List<string> _savedWeaponPaths = new();
-	readonly List<int> _savedWeaponSlots = new();
-	readonly List<int> _savedWeaponClips = new();
-	readonly List<int> _savedWeaponClips2 = new();
-	string _savedActiveWeaponPath = "";
-	bool _hasSavedInventory;
 
 	// Local presentation state, rebuilt whenever ActivePillId changes.
 	bool _baseSaved;
 	bool _presenting;
 	string _presentedPillId;
 	SkinnedModelRenderer _originalRenderer;
-	readonly List<ModelRenderer> _bodyRenderers = new();
+	readonly List<ModelRenderer> _hiddenRenderers = new();
+	PlayerInventory _inventory;
+	BaseCombatWeapon _hiddenWeapon;
+	TimeSince _lastHidePass;
 	float _baseWalkSpeed, _baseRunSpeed, _baseJumpSpeed, _baseBodyHeight, _baseBodyRadius;
 	Vector3 _baseCameraOffset;
 	bool _baseThirdPerson;
@@ -56,6 +53,8 @@ public sealed class PillPlayer : Component
 	Graph _clipGraph;
 	PillDefinition _activeDef;
 	TimeSince _lastVoiceClick;
+	bool _bodyWasEnabled = true;
+	GameObject _inventoryHudObject;
 
 	protected override void OnStart()
 	{
@@ -122,9 +121,7 @@ public sealed class PillPlayer : Component
 			_hasSavedHealth = true;
 		}
 
-		SaveAndStripWeapons();
-
-		ActivePillId = def.Id;
+		ActivePillId = def.ResourceName;
 
 		if ( def.Health.HasValue )
 		{
@@ -140,8 +137,6 @@ public sealed class PillPlayer : Component
 	{
 		if ( !Networking.IsHost ) return;
 
-		var wasMorphed = IsMorphed;
-
 		ActivePillId = "";
 
 		if ( _hasSavedHealth )
@@ -153,109 +148,6 @@ public sealed class PillPlayer : Component
 			}
 			_hasSavedHealth = false;
 		}
-
-		if ( wasMorphed )
-			RestoreWeapons();
-	}
-
-	/// <summary>
-	/// Remember the player's hotbar once, then take it away so the pill has no weapons.
-	/// Calling this again while already morphed keeps the original snapshot.
-	/// </summary>
-	void SaveAndStripWeapons()
-	{
-		if ( !Player.IsValid() ) return;
-
-		var inventory = Player.GetComponent<PlayerInventory>();
-		if ( !inventory.IsValid() ) return;
-
-		if ( !_hasSavedInventory )
-		{
-			_hasSavedInventory = true;
-
-			var active = inventory.ActiveWeapon;
-			if ( active.IsValid() )
-				_savedActiveWeaponPath = active.GameObject.PrefabInstanceSource;
-
-			foreach ( var weapon in inventory.Weapons )
-			{
-				var path = weapon.GameObject.PrefabInstanceSource;
-				if ( string.IsNullOrEmpty( path ) ) continue;
-
-				_savedWeaponPaths.Add( path );
-				_savedWeaponSlots.Add( weapon.Slot );
-				_savedWeaponClips.Add( weapon.Clip1 );
-				_savedWeaponClips2.Add( weapon.Clip2 );
-			}
-		}
-
-		foreach ( var weapon in inventory.Weapons.ToArray() )
-			inventory.Remove( weapon );
-	}
-
-	/// <summary>Give the player back the hotbar they had before the pill.</summary>
-	void RestoreWeapons()
-	{
-		if ( !_hasSavedInventory ) return;
-		_hasSavedInventory = false;
-
-		var inventory = Player.GetComponent<PlayerInventory>();
-		if ( inventory.IsValid() )
-		{
-			for ( var i = 0; i < _savedWeaponPaths.Count; i++ )
-			{
-				if ( !inventory.Pickup( _savedWeaponPaths[i], _savedWeaponSlots[i], false ) ) continue;
-			}
-
-			// The pickups are fresh clones; put the saved magazine counts back.
-			for ( var i = 0; i < _savedWeaponPaths.Count; i++ )
-			{
-				var path = _savedWeaponPaths[i];
-
-				var occurrence = 0;
-				for ( var j = 0; j < i; j++ )
-				{
-					if ( _savedWeaponPaths[j] == path ) occurrence++;
-				}
-
-				var restored = FindWeapon( inventory, path, occurrence );
-				if ( restored == null ) continue;
-
-				if ( restored.Clip1 >= 0 && i < _savedWeaponClips.Count ) restored.Clip1 = _savedWeaponClips[i];
-				if ( restored.Clip2 >= 0 && i < _savedWeaponClips2.Count ) restored.Clip2 = _savedWeaponClips2[i];
-			}
-
-			if ( !string.IsNullOrEmpty( _savedActiveWeaponPath ) )
-			{
-				foreach ( var weapon in inventory.Weapons )
-				{
-					if ( weapon.GameObject.PrefabInstanceSource == _savedActiveWeaponPath )
-					{
-						inventory.SwitchWeapon( weapon );
-						break;
-					}
-				}
-			}
-		}
-
-		_savedWeaponPaths.Clear();
-		_savedWeaponSlots.Clear();
-		_savedWeaponClips.Clear();
-		_savedWeaponClips2.Clear();
-		_savedActiveWeaponPath = "";
-	}
-
-	static BaseCombatWeapon FindWeapon( PlayerInventory inventory, string prefabPath, int occurrence )
-	{
-		var seen = 0;
-		foreach ( var weapon in inventory.Weapons )
-		{
-			if ( weapon.GameObject.PrefabInstanceSource != prefabPath ) continue;
-			if ( seen == occurrence ) return weapon;
-			seen++;
-		}
-
-		return null;
 	}
 
 	/// <summary>Called by <see cref="PillSystem"/> on the host when the player dies.</summary>
@@ -265,12 +157,6 @@ public sealed class PillPlayer : Component
 
 		ActivePillId = "";
 		_hasSavedHealth = false;
-		_hasSavedInventory = false;
-		_savedWeaponPaths.Clear();
-		_savedWeaponSlots.Clear();
-		_savedWeaponClips.Clear();
-		_savedWeaponClips2.Clear();
-		_savedActiveWeaponPath = "";
 	}
 
 	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
@@ -323,15 +209,33 @@ public sealed class PillPlayer : Component
 		if ( !IsProxy )
 			Controller.ThirdPerson = def.ThirdPerson;
 
-		foreach ( var renderer in _bodyRenderers )
+		HideInventory();
+
+		// While morphed the weapon HUD has no business showing: switch the inventory HUD panel off.
+		// The player's control code finds it with Scene.Get<Inventory>(), so with it disabled the
+		// slot keys and mouse wheel can't open or step the inventory menu either.
+		if ( !IsProxy )
 		{
-			if ( renderer.IsValid() ) renderer.Enabled = false;
+			var inventoryHud = Scene.Get<Sandbox.Inventory>();
+			if ( inventoryHud.IsValid() )
+			{
+				_inventoryHudObject = inventoryHud.GameObject;
+				_inventoryHudObject.Enabled = false;
+			}
 		}
 
-		if ( !string.IsNullOrEmpty( def.PuppetPrefab ) )
+		// Switching off the whole Body object hides the normal body, its clothing and bones together
+		// with anything attached to those bones - weapon world models, their muzzle glow particles
+		// and lights - which component-level hiding missed.
+		if ( Player.Body.IsValid() )
+			Player.Body.Enabled = false;
+
+		if ( def.PuppetPrefab != null )
 			BuildPrefabPuppet( def );
 		else
 			BuildModelPuppet( def );
+
+		HideNonPuppetRenderers();
 	}
 
 	void SaveBaseState()
@@ -349,9 +253,40 @@ public sealed class PillPlayer : Component
 		_baseDuckButton = Controller.DuckButton;
 		_originalRenderer = Controller.Renderer;
 
-		_bodyRenderers.Clear();
-		if ( Player.Body.IsValid() )
-			_bodyRenderers.AddRange( Player.Body.GetComponentsInChildren<ModelRenderer>( true ) );
+		_inventory = Player.GetComponent<PlayerInventory>();
+		_hiddenWeapon = null;
+		_bodyWasEnabled = Player.Body.IsValid() && Player.Body.Enabled;
+	}
+
+	/// <summary>
+	/// The pill can't hold weapons: switch the player's inventory component off (so weapons stop
+	/// firing and accepting input) and hide the currently held weapon. Re-enabling it on exit gives
+	/// back the exact same hotbar, ammo and active weapon.
+	/// </summary>
+	void HideInventory()
+	{
+		if ( !_inventory.IsValid() ) return;
+
+		var active = _inventory.ActiveWeapon;
+		if ( active.IsValid() )
+		{
+			_hiddenWeapon = active;
+			if ( active.GameObject.IsValid() && active.GameObject.Enabled )
+				active.GameObject.Enabled = false;
+		}
+
+		_inventory.Enabled = false;
+	}
+
+	void ShowInventory()
+	{
+		if ( _inventory.IsValid() )
+			_inventory.Enabled = true;
+
+		if ( _hiddenWeapon.IsValid() && _hiddenWeapon.GameObject.IsValid() )
+			_hiddenWeapon.GameObject.Enabled = true;
+
+		_hiddenWeapon = null;
 	}
 
 	void ClearPresentation()
@@ -385,10 +320,55 @@ public sealed class PillPlayer : Component
 			Controller.CameraOffset = _baseCameraOffset;
 		}
 
-		foreach ( var renderer in _bodyRenderers )
+		if ( Player.Body.IsValid() && _bodyWasEnabled )
+			Player.Body.Enabled = true;
+
+		ShowHiddenRenderers();
+		ShowInventory();
+
+		if ( _inventoryHudObject.IsValid() )
+			_inventoryHudObject.Enabled = true;
+		_inventoryHudObject = null;
+	}
+
+	protected override void OnDestroy()
+	{
+		// Never leave the local weapon HUD switched off if this component goes away mid-pill.
+		if ( _inventoryHudObject.IsValid() )
+			_inventoryHudObject.Enabled = true;
+		_inventoryHudObject = null;
+	}
+
+	/// <summary>
+	/// Hides every renderer under the player that isn't part of the puppet. That covers the normal
+	/// body and its clothing, but also things the engine attaches to the body's bones - such as the
+	/// active weapon's world model (w_usp under hold_R), which would otherwise float where the old
+	/// body's hand used to be.
+	/// </summary>
+	void HideNonPuppetRenderers()
+	{
+		if ( !GameObject.IsValid() ) return;
+
+		foreach ( var renderer in GameObject.GetComponentsInChildren<ModelRenderer>( true ) )
+		{
+			if ( renderer == null || !renderer.IsValid() ) continue;
+			// IsAncestor(x) is true when x is this object or one of its ancestors.
+			if ( _puppet.IsValid() && renderer.GameObject.IsAncestor( _puppet ) ) continue;
+			if ( !renderer.Enabled ) continue;
+
+			renderer.Enabled = false;
+			_hiddenRenderers.Add( renderer );
+		}
+	}
+
+	void ShowHiddenRenderers()
+	{
+		foreach ( var renderer in _hiddenRenderers )
 		{
 			if ( renderer.IsValid() ) renderer.Enabled = true;
 		}
+
+		_hiddenRenderers.Clear();
 	}
 
 	async Task BuildModelPuppet( PillDefinition def )
@@ -413,7 +393,7 @@ public sealed class PillPlayer : Component
 
 		if ( model == null || model.IsError || !model.IsValid )
 		{
-			Log.Warning( $"Pill '{def.Id}': could not load model '{def.ModelPath}'." );
+			Log.Warning( $"Pill '{def.ResourceName}': could not load model '{def.ModelPath}'." );
 			go.Destroy();
 			_puppet = null;
 			_puppetRenderer = null;
@@ -432,38 +412,59 @@ public sealed class PillPlayer : Component
 
 	void BuildPrefabPuppet( PillDefinition def )
 	{
-		var prefab = GameObject.GetPrefab( def.PuppetPrefab );
-		if ( prefab == null )
+		var prefab = def.PuppetPrefab;
+		if ( prefab == null || !prefab.IsValid )
 		{
-			Log.Warning( $"Pill '{def.Id}': could not load puppet prefab '{def.PuppetPrefab}'." );
+			Log.Warning( $"Pill '{def.ResourceName}': puppet prefab is not set or failed to load." );
 			return;
 		}
 
-		var clone = prefab.Clone( new CloneConfig { Parent = GameObject, Name = "PillPuppet", StartEnabled = true } );
+		var scene = prefab.GetScene();
+		if ( scene == null )
+		{
+			Log.Warning( $"Pill '{def.ResourceName}': puppet prefab has no scene." );
+			return;
+		}
+
+		var clone = scene.Clone( new CloneConfig { Parent = GameObject, Name = "PillPuppet", StartEnabled = true } );
 		if ( clone == null )
 		{
-			Log.Warning( $"Pill '{def.Id}': could not clone puppet prefab '{def.PuppetPrefab}'." );
+			Log.Warning( $"Pill '{def.ResourceName}': could not clone puppet prefab '{prefab.ResourcePath}'." );
 			return;
 		}
 
 		clone.LocalPosition = Vector3.Zero;
 		clone.LocalRotation = Rotation.Identity;
 
-		var renderer = clone.GetComponent<SkinnedModelRenderer>( true );
+		// A puppet prefab can be a wrapper object with the model as a child (how the editor
+		// creates prefabs from a model), so look through the whole clone for its renderer.
+		var renderer = clone.GetComponentInChildren<SkinnedModelRenderer>( true );
 		if ( renderer == null )
 		{
-			Log.Warning( $"Pill '{def.Id}': puppet prefab has no SkinnedModelRenderer." );
+			Log.Warning( $"Pill '{def.ResourceName}': puppet prefab has no SkinnedModelRenderer." );
 			clone.Destroy();
 			return;
+		}
+
+		// Puppets are cosmetic: switch off any physics the prefab brought along (ragdoll bones,
+		// rigidbodies, colliders) so the model never simulates or falls away on its own.
+		foreach ( var component in clone.GetComponentsInChildren<Component>( true ) )
+		{
+			if ( component is ModelPhysics || component is Rigidbody || component is Collider )
+				component.Enabled = false;
 		}
 
 		_puppet = clone;
 		_puppetRenderer = renderer;
 
 		// Dresser skips proxies on awake, so apply the outfit explicitly on every peer.
-		var dresser = clone.GetComponent<Dresser>( true );
+		var dresser = clone.GetComponentInChildren<Dresser>( true );
 		if ( dresser != null )
 			dresser.Apply();
+
+		// Mounted Source 1 models have no built-in anim graph; build one from their clips.
+		if ( !string.IsNullOrEmpty( def.IdleClip ) && !string.IsNullOrEmpty( def.MoveClip ) )
+			BuildClipGraph( renderer, def );
 
 		Controller.Renderer = renderer;
 		renderer.WorldRotation = Rotation.FromYaw( Controller.EyeAngles.yaw );
@@ -481,7 +482,7 @@ public sealed class PillPlayer : Component
 
 			if ( idle == null || move == null )
 			{
-				Log.Warning( $"Pill '{def.Id}': could not load clips '{def.IdleClip}' / '{def.MoveClip}' from '{basePath}'." );
+				Log.Warning( $"Pill '{def.ResourceName}': could not load clips '{def.IdleClip}' / '{def.MoveClip}' from '{basePath}'." );
 				return;
 			}
 
@@ -493,13 +494,13 @@ public sealed class PillPlayer : Component
 			var moveNode = builder.Clip( move, new GraphBuilder.ClipSettings { Looping = true } );
 			var pose = builder.Blend( idleNode, moveNode, speed );
 
-			_clipGraph = builder.Create( pose, "pill_" + def.Id );
+			_clipGraph = builder.Create( pose, "pill_" + def.ResourceName );
 			renderer.Animation.Graph = _clipGraph;
 			renderer.UseAnimGraph = true;
 		}
 		catch ( Exception e )
 		{
-			Log.Warning( $"Pill '{def.Id}': could not build animation graph: {e.Message}" );
+			Log.Warning( $"Pill '{def.ResourceName}': could not build animation graph: {e.Message}" );
 		}
 	}
 
@@ -510,6 +511,19 @@ public sealed class PillPlayer : Component
 
 		if ( current != _presentedPillId )
 			ApplyPresentation();
+
+		if ( _activeDef != null )
+		{
+			HideInventory();
+
+			// Safety net: pick up renderers attached after the morph (e.g. a weapon world model
+			// parented to a body bone) without scanning every frame.
+			if ( _lastHidePass > 0.25f )
+			{
+				_lastHidePass = 0f;
+				HideNonPuppetRenderers();
+			}
+		}
 
 		if ( !IsProxy && Input.Pressed( "attack1" ) )
 			RequestAttack();
