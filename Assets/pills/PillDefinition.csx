@@ -1,3 +1,13 @@
+/// <summary>Faction others see the player as while this pill is active.</summary>
+public enum PillFaction
+{
+	Player,
+	Ally,
+	Enemy,
+	Citizen,
+	Monster,
+}
+
 /// <summary>
 /// A pill definition resource. One .pill file per pill; any pill pack can add its own .pill
 /// files under a "pills" folder and they are picked up automatically.
@@ -8,6 +18,12 @@ public sealed class PillDefinition : GameResource
 {
 	/// <summary>Pack the pill is listed under in the spawn menu.</summary>
 	public string Pack { get; set; } = "Pills";
+
+	/// <summary>
+	/// Faction NPCs treat you as while morphed. With Monster, friendly (Ally) units attack you
+	/// and Enemy units ignore you; Player leaves the normal player relationships alone.
+	/// </summary>
+	public PillFaction Faction { get; set; } = PillFaction.Player;
 
 	/// <summary>Name shown in the spawn menu.</summary>
 	public string Name { get; set; }
@@ -73,6 +89,30 @@ public sealed class PillDefinition : GameResource
 
 	/// <summary>Horizontal speed at which the move clip is fully blended in.</summary>
 	public float MoveClipSpeed { get; set; } = 100f;
+
+	/// <summary>Clip played when the pill lunges (jump attack), if any.</summary>
+	public string JumpClip { get; set; }
+
+	/// <summary>Forward velocity added by a lunge (jump), in units per second. 0 disables lunging.</summary>
+	public float LungeForward { get; set; }
+
+	/// <summary>Upward velocity of a lunge, in units per second.</summary>
+	public float LungeUp { get; set; }
+
+	/// <summary>Damage dealt by a bite while airborne after a lunge. 0 disables biting.</summary>
+	public float BiteDamage { get; set; }
+
+	/// <summary>Sound played when lunging.</summary>
+	public string JumpSound { get; set; }
+
+	/// <summary>Sound played on a successful bite.</summary>
+	public string BiteSound { get; set; }
+
+	/// <summary>Third person boom length while morphed. 0 keeps the player's own camera offset.</summary>
+	public float CameraDistance { get; set; }
+
+	/// <summary>Third person camera height offset while morphed. 0 keeps the player's own.</summary>
+	public float CameraHeight { get; set; }
 
 	/// <summary>
 	/// Same idea as <see cref="ScriptedEntity"/>: the preview is just the puppet prefab's thumbnail

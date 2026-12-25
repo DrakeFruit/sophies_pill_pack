@@ -20,6 +20,10 @@ public sealed class PillPlayer : Component
 	[Sync( SyncFlags.FromHost )]
 	public string ActivePillId { get; set; } = "";
 
+	/// <summary>Host: true while a jump-attack lunge is playing / in flight.</summary>
+	[Sync( SyncFlags.FromHost )]
+	public bool IsLeaping { get; set; }
+
 	public bool IsMorphed
 	{
 		get { return !string.IsNullOrEmpty( ActivePillId ); }
@@ -56,6 +60,15 @@ public sealed class PillPlayer : Component
 	bool _bodyWasEnabled = true;
 	GameObject _inventoryHudObject;
 
+	// Jump-attack lunge / bite state.
+	bool _canBite;
+	bool _lungeAirborne;
+	bool _lungeLeftGround;
+	TimeSince _leapStart;
+	float _leapClipDuration = 1f;
+	bool _leapResetPending;
+	bool _wasLeapingForAnim;
+
 	protected override void OnStart()
 	{
 		ApplyPresentation();
@@ -79,6 +92,34 @@ public sealed class PillPlayer : Component
 	{
 		if ( Rpc.Caller != Network.Owner ) return;
 		RestoreHost();
+	}
+
+	/// <summary>Owner asks the host to start a lunge (jump attack).</summary>
+	[Rpc.Host]
+	public void RequestLunge()
+	{
+		if ( Rpc.Caller != Network.Owner ) return;
+
+		var def = ActivePill;
+		if ( def == null || def.LungeForward <= 0f ) return;
+		if ( IsLeaping || _canBite ) return;
+
+		IsLeaping = true;
+		_canBite = true;
+		_leapStart = 0f;
+
+		if ( !string.IsNullOrEmpty( def.JumpSound ) )
+			BroadcastVoice( def.JumpSound );
+	}
+
+	/// <summary>Owner tells the host the lunge has landed.</summary>
+	[Rpc.Host]
+	public void RequestLanded()
+	{
+		if ( Rpc.Caller != Network.Owner ) return;
+
+		_canBite = false;
+		IsLeaping = false;
 	}
 
 	/// <summary>Left click while morphed: play one of the pill's voice lines.</summary>
@@ -207,7 +248,16 @@ public sealed class PillPlayer : Component
 		Controller.DuckButton = def.CanDuck ? _baseDuckButton : "";
 
 		if ( !IsProxy )
+		{
 			Controller.ThirdPerson = def.ThirdPerson;
+
+			if ( def.CameraDistance > 0f || def.CameraHeight != 0f )
+			{
+				var camDist = def.CameraDistance > 0f ? def.CameraDistance : _baseCameraOffset.x;
+				var camHeight = def.CameraHeight != 0f ? def.CameraHeight : _baseCameraOffset.z;
+				Controller.CameraOffset = new Vector3( camDist, _baseCameraOffset.y, camHeight );
+			}
+		}
 
 		HideInventory();
 
@@ -297,6 +347,12 @@ public sealed class PillPlayer : Component
 		_puppet = null;
 		_puppetRenderer = null;
 		_activeDef = null;
+		_canBite = false;
+		_lungeAirborne = false;
+		_lungeLeftGround = false;
+		_leapResetPending = false;
+		_wasLeapingForAnim = false;
+		if ( Networking.IsHost ) IsLeaping = false;
 
 		if ( _clipGraph != null )
 		{
@@ -486,13 +542,35 @@ public sealed class PillPlayer : Component
 				return;
 			}
 
+			Clip jump = null;
+			if ( !string.IsNullOrEmpty( def.JumpClip ) )
+				jump = Clip.Load( basePath + "/" + def.JumpClip.ToLowerInvariant() + ".anim" );
+
 			var builder = Graph.Builder;
 			if ( skeleton != null ) builder.WithSkeleton( skeleton );
 
+			// All control parameters must be declared before any graph nodes are added.
 			var speed = builder.FloatParameter( "speed", 0f, 1f );
+
+			GraphBuilder.Node leap = null;
+			GraphBuilder.Node leapReset = null;
+			if ( jump != null )
+			{
+				_leapClipDuration = jump.Duration > 0f ? jump.Duration : 1f;
+				leap = builder.FloatParameter( "leap", 0f, 1f );
+				leapReset = builder.BoolParameter( "leap_reset" );
+			}
+
 			var idleNode = builder.Clip( idle, new GraphBuilder.ClipSettings { Looping = true } );
 			var moveNode = builder.Clip( move, new GraphBuilder.ClipSettings { Looping = true } );
 			var pose = builder.Blend( idleNode, moveNode, speed );
+
+			// Optional one-shot leap (jump attack) layer, restarted with the "leap_reset" pulse.
+			if ( jump != null )
+			{
+				var jumpNode = builder.Clip( jump, new GraphBuilder.ClipSettings { Looping = false, ResetTime = leapReset } );
+				pose = builder.Blend( pose, jumpNode, leap );
+			}
 
 			_clipGraph = builder.Create( pose, "pill_" + def.ResourceName );
 			renderer.Animation.Graph = _clipGraph;
@@ -525,6 +603,26 @@ public sealed class PillPlayer : Component
 			}
 		}
 
+		if ( !IsProxy && _activeDef != null )
+		{
+			if ( _activeDef.LungeForward > 0f && Input.Pressed( "jump" ) && Controller.IsOnGround && !IsLeaping && !_lungeAirborne )
+				DoLunge( _activeDef );
+
+			if ( _lungeAirborne )
+			{
+				if ( !Controller.IsOnGround )
+				{
+					_lungeLeftGround = true;
+				}
+				else if ( _lungeLeftGround )
+				{
+					_lungeAirborne = false;
+					_lungeLeftGround = false;
+					RequestLanded();
+				}
+			}
+		}
+
 		if ( !IsProxy && Input.Pressed( "attack1" ) )
 			RequestAttack();
 
@@ -535,6 +633,98 @@ public sealed class PillPlayer : Component
 
 		var horizontal = Controller.Velocity.WithZ( 0f ).Length;
 		var speed = Math.Clamp( horizontal / MathF.Max( 1f, def.MoveClipSpeed ), 0f, 1f );
-		_puppetRenderer.Animation.Parameters.TrySet( "speed", speed );
+		var parameters = _puppetRenderer.Animation.Parameters;
+		parameters.TrySet( "speed", speed );
+
+		if ( !string.IsNullOrEmpty( def.JumpClip ) )
+		{
+			if ( IsLeaping != _wasLeapingForAnim )
+			{
+				_wasLeapingForAnim = IsLeaping;
+				if ( IsLeaping )
+				{
+					parameters.TrySet( "leap_reset", true );
+					_leapResetPending = true;
+				}
+			}
+			else if ( _leapResetPending )
+			{
+				_leapResetPending = false;
+				parameters.TrySet( "leap_reset", false );
+			}
+
+			parameters.TrySet( "leap", IsLeaping ? 1f : 0f );
+		}
+	}
+
+	void DoLunge( PillDefinition def )
+	{
+		var forward = Rotation.FromYaw( Controller.EyeAngles.yaw ).Forward;
+		var velocity = forward * def.LungeForward + Vector3.Up * def.LungeUp;
+
+		// Use the controller's own launch so it stops grounding/braking us for the takeoff.
+		// Setting Body.Velocity directly let ground friction kill the hop within a tick.
+		Controller.Jump( velocity );
+
+		_lungeAirborne = true;
+		_lungeLeftGround = false;
+		RequestLunge();
+	}
+
+	protected override void OnFixedUpdate()
+	{
+		if ( !Networking.IsHost ) return;
+		if ( !_canBite && !IsLeaping ) return;
+
+		var def = ActivePill;
+		if ( def == null )
+		{
+			_canBite = false;
+			IsLeaping = false;
+			return;
+		}
+
+		// The leap clip ending (or a lunge that somehow never lands) ends the flight state.
+		if ( IsLeaping && _leapStart > MathF.Max( 0.2f, _leapClipDuration ) )
+			IsLeaping = false;
+
+		if ( _leapStart > 2.5f )
+		{
+			_canBite = false;
+			IsLeaping = false;
+		}
+
+		if ( !_canBite ) return;
+		TryBite( def );
+	}
+
+	void TryBite( PillDefinition def )
+	{
+		if ( def.BiteDamage <= 0f ) return;
+
+		var eyePos = Player.WorldPosition + Vector3.Up * MathF.Max( 8f, Controller.BodyHeight * 0.6f );
+		var direction = Controller.EyeAngles.ToRotation().Forward;
+		var to = eyePos + direction * 5f + Vector3.Down * 5f;
+
+		var trace = Scene.Trace.Box( new Vector3( 8f, 8f, 8f ), eyePos, to )
+			.IgnoreGameObjectHierarchy( GameObject.Root )
+			.WithoutTags( "trigger" )
+			.Run();
+
+		if ( !trace.Hit || trace.GameObject == null ) return;
+
+		var damageable = trace.GameObject.GetComponentInParent<Component.IDamageable>();
+		if ( damageable == null ) return;
+
+		_canBite = false;
+
+		if ( !string.IsNullOrEmpty( def.BiteSound ) )
+			BroadcastVoice( def.BiteSound );
+
+		var info = new DamageInfo( def.BiteDamage, GameObject, GameObject );
+		info.Position = trace.HitPosition;
+		info.Origin = eyePos;
+		info.Tags.Add( "melee" );
+		damageable.OnDamage( info );
 	}
 }
