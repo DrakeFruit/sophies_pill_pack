@@ -371,6 +371,11 @@ public sealed class PillPlayer : Component
 			_hiddenWeapon = active;
 			if ( active.GameObject.IsValid() && active.GameObject.Enabled )
 				active.GameObject.Enabled = false;
+
+			// Holster rather than disabling PlayerInventory: its Pump would otherwise keep
+			// calling the hidden weapon's control method and produce dry-fire/attack sounds.
+			if ( Networking.IsHost )
+				_inventory.ForceHolster();
 		}
 	}
 
@@ -379,8 +384,17 @@ public sealed class PillPlayer : Component
 		if ( _inventory.IsValid() )
 			_inventory.Enabled = true;
 
-		if ( _hiddenWeapon.IsValid() && _hiddenWeapon.GameObject.IsValid() )
+		// During a pill-to-pill change, retain the saved weapon and keep hands empty.
+		if ( IsMorphed || !_hiddenWeapon.IsValid() )
+			return;
+
+		if ( _hiddenWeapon.GameObject.IsValid() )
 			_hiddenWeapon.GameObject.Enabled = true;
+
+		if ( Networking.IsHost && _inventory.IsValid() )
+		{
+			_inventory.SwitchWeapon( _hiddenWeapon );
+		}
 
 		_hiddenWeapon = null;
 	}
