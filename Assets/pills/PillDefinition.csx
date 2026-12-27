@@ -54,7 +54,7 @@ public sealed class PillDefinition : GameResource
 	/// <summary>Model used for the pill's body when no <see cref="PuppetPrefab"/> is set. mount:// paths are supported.</summary>
 	public string ModelPath { get; set; }
 
-	/// <summary>Mount that has to be mounted for <see cref="ModelPath"/> to load, such as "gmod". Null if none.</summary>
+	/// <summary>Mount that has to be mounted for <see cref="ModelPath"/> to load, such as "hl1". Null if none.</summary>
 	public string RequiredMount { get; set; }
 
 	/// <summary>

@@ -16,7 +16,7 @@ public class PillBehavior : Component
 	public Player Player => Pill.IsValid() ? Pill.Player : null;
 
 	/// <summary>Player controller used by this pill.</summary>
-	public PlayerController Controller => Pill.IsValid() ? Pill.Controller : null;
+	public PlayerController PillController => Pill.IsValid() ? Pill.Controller : null;
 
 	/// <summary>Visible puppet renderer, if one has loaded.</summary>
 	public SkinnedModelRenderer PuppetRenderer => Pill.IsValid() ? Pill.PuppetRenderer : null;
@@ -54,6 +54,18 @@ public class PillBehavior : Component
 			OnPillAction( action );
 	}
 
+	internal void HandlePillDamage( PlayerDamageParams damage )
+	{
+		if ( Pill.IsValid() && Pill.IsMorphed )
+			OnPillDamaged( damage );
+	}
+
+	internal void HandlePillDeath()
+	{
+		if ( Pill.IsValid() && Pill.IsMorphed )
+			OnPillDied();
+	}
+
 	internal void HandlePillInput( string input )
 	{
 		if ( Pill.IsValid() && Pill.IsMorphed )
@@ -72,6 +84,12 @@ public class PillBehavior : Component
 	/// <summary>Fixed-tick behavior hook, called by PillPlayer while this behavior is active.</summary>
 	protected virtual void OnPillFixedUpdate() { }
 
+	/// <summary>Host-side hook for damage taken by the morphed player.</summary>
+	protected virtual void OnPillDamaged( PlayerDamageParams damage ) { }
+
+	/// <summary>Host-side hook before the player dies and the pill is cleared.</summary>
+	protected virtual void OnPillDied() { }
+
 	/// <summary>Owner input hook. Input names are sampled by PillPlayer and dispatched here.</summary>
 	protected virtual void OnPillInput( string input ) { }
 
@@ -88,7 +106,10 @@ public class PillBehavior : Component
 			Pill.SubmitBehaviorAction( action );
 	}
 
-	/// <summary>Broadcast a behavior sound. This only has an effect on the host.</summary>
+	/// <summary>
+	/// Broadcast a behavior sound from the pill player. Playback follows the player until the sound ends.
+	/// This only has an effect on the host.
+	/// </summary>
 	protected void PlaySound( string soundPath )
 	{
 		if ( Pill.IsValid() )

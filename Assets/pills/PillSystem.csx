@@ -136,6 +136,15 @@ public sealed class PillSystem : GameObjectSystem, Global.IPlayerEvents
 			e.Cancelled = true;
 	}
 
+	void Global.IPlayerEvents.OnPlayerDamage( Player player, PlayerDamageParams args )
+	{
+		if ( !Networking.IsHost || !player.IsValid() || args.DamageTaken <= 0f || player.Health <= 0f )
+			return;
+
+		var pill = PillUtil.GetPillPlayer( player );
+		pill?.OnPlayerDamagedHost( args );
+	}
+
 	void Global.IPlayerEvents.OnPlayerDrop( PlayerDropEvent e )
 	{
 		var pill = PillUtil.GetPillPlayer( e.Player );

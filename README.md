@@ -36,7 +36,12 @@ public sealed class MyPillBehavior : PillBehavior
 ```
 
 The behavior is created while its pill is active and removed on restore. Override
-`OnPillActivated`, `OnPillDeactivated`, `OnPillUpdate`, `OnPillFixedUpdate`, `OnPillInput`, and
-`OnPillAction` as needed. It can access `Pill`, `Definition`, `Player`, `Controller`, and `PuppetRenderer`.
+`OnPillActivated`, `OnPillDeactivated`, `OnPillUpdate`, `OnPillFixedUpdate`, `OnPillInput`,
+`OnPillAction`, `OnPillDamaged`, and `OnPillDied` as needed. It can access `Pill`, `Definition`,
+`Player`, `PillController`, and `PuppetRenderer`.
 Behavior-only values and mechanics stay with that behavior script; adding a new pill mechanic
 does not require changing the shared `.pill` schema or `PillPlayer`.
+
+The shared `PlaySound` helper supports both `.sound` events and mounted WAVs, and automatically
+follows the player while they play. For HL1 GoldSrc WAVs, add `"hl1"` to the project `Mounts` and
+use a path such as `mount://hl1/valve/sound/headcrab/hc_idle1.wav`.

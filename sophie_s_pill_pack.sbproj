@@ -11,7 +11,8 @@
   "PackageReferences": [],
   "EditorReferences": null,
   "Mounts": [
-    "gmod"
+    "hl1",
+    "littlekitty"
   ],
   "IsStandaloneOnly": false,
   "AI": {

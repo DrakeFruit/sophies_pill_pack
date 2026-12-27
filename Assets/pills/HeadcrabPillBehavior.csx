@@ -3,14 +3,44 @@ using Sandbox.Animation;
 /// <summary>Headcrab-specific leap attack, bite, animation and sounds.</summary>
 public sealed class HeadcrabPillBehavior : PillBehavior
 {
-	const float LungeForward = 200f;
-	const float LungeUp = 300f;
+	const float LeapRange = 500f;
+	const float ForwardLeapSpeed = 500f;
+	const float MaxLeapSpeed = 650f;
+	const float MinLeapRise = 16f;
 	const float BiteDamage = 60f;
 	const float LeapTimeout = 2.5f;
-	const string LeapClip = "jumpattack_broadcast";
-	const string MorphSound = "mount://gmod/sounds/events/k_lab.headcrabalert.sound";
-	const string JumpSound = "mount://gmod/sounds/events/npc_headcrab.attack.sound";
-	const string BiteSound = "mount://gmod/sounds/events/npc_headcrab.bite.sound";
+	const float LeapCooldown = 3f;
+	const string LeapClip = "jump";
+
+	static readonly string[] IdleSounds =
+	{
+		"mount://hl1/valve/sound/headcrab/hc_idle1.wav",
+		"mount://hl1/valve/sound/headcrab/hc_idle2.wav",
+		"mount://hl1/valve/sound/headcrab/hc_idle3.wav"
+	};
+
+	static readonly string[] PainSounds =
+	{
+		"mount://hl1/valve/sound/headcrab/hc_pain1.wav",
+		"mount://hl1/valve/sound/headcrab/hc_pain2.wav",
+		"mount://hl1/valve/sound/headcrab/hc_pain3.wav"
+	};
+
+	static readonly string[] AttackSounds =
+	{
+		"mount://hl1/valve/sound/headcrab/hc_attack1.wav",
+		"mount://hl1/valve/sound/headcrab/hc_attack2.wav",
+		"mount://hl1/valve/sound/headcrab/hc_attack3.wav"
+	};
+
+	static readonly string[] DeathSounds =
+	{
+		"mount://hl1/valve/sound/headcrab/hc_die1.wav",
+		"mount://hl1/valve/sound/headcrab/hc_die2.wav"
+	};
+
+	const string AlertSound = "mount://hl1/valve/sound/headcrab/hc_alert1.wav";
+	const string BiteSound = "mount://hl1/valve/sound/headcrab/hc_headbite.wav";
 
 	bool _canBite;
 	bool _localLeapActive;
@@ -19,13 +49,16 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 	bool _wasAirborne;
 	bool _clearLeapReset;
 	TimeSince _leapStart;
+	TimeSince _lastIdleSoundCheck;
+	TimeSince _lastLeapTime;
 	Graph _attackGraph;
 	SkinnedModelRenderer _graphRenderer;
 
 	protected override void OnPillActivated()
 	{
+		_lastLeapTime = LeapCooldown;
 		if ( Networking.IsHost )
-			PlaySound( MorphSound );
+			PlaySound( AlertSound );
 	}
 
 	protected override void OnPillDeactivated()
@@ -37,6 +70,8 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 
 	protected override void OnPillUpdate()
 	{
+		UpdateIdleSounds();
+
 		if ( IsOwner )
 			UpdateOwnerLanding();
 
@@ -48,13 +83,16 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		if ( !Networking.IsHost || !_canBite )
 			return;
 
+		if ( !PillController.IsOnGround )
+			_hostLeftGround = true;
+
 		if ( _leapStart > LeapTimeout )
 		{
 			_canBite = false;
 			return;
 		}
 
-		if ( Controller.IsOnGround )
+		if ( PillController.IsOnGround )
 		{
 			if ( _hostLeftGround )
 				_canBite = false;
@@ -64,6 +102,18 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 
 		_hostLeftGround = true;
 		TryBite();
+	}
+
+	protected override void OnPillDamaged( PlayerDamageParams damage )
+	{
+		if ( Networking.IsHost )
+			PlaySound( RandomSound( PainSounds ) );
+	}
+
+	protected override void OnPillDied()
+	{
+		if ( Networking.IsHost )
+			PlaySound( RandomSound( DeathSounds ) );
 	}
 
 	protected override void OnPillAction( string action )
@@ -79,7 +129,7 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 			_canBite = true;
 			_hostLeftGround = false;
 			_leapStart = 0f;
-			PlaySound( JumpSound );
+			PlaySound( AttackSounds[0] );
 		}
 		else if ( action == "landed" )
 		{
@@ -89,15 +139,77 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 
 	protected override void OnPillInput( string input )
 	{
-		if ( input != "jump" || !Controller.IsOnGround || _localLeapActive )
+		if ( input != "jump" || !PillController.IsOnGround || _localLeapActive || _lastLeapTime < LeapCooldown )
 			return;
 
-		var forward = Rotation.FromYaw( Controller.EyeAngles.yaw ).Forward;
-		Controller.Jump( forward * LungeForward + Vector3.Up * LungeUp );
+		PillController.Jump( CalculateLeapVelocity() );
+		_lastLeapTime = 0f;
 
 		_localLeapActive = true;
 		_localLeftGround = false;
 		RequestAction( "lunge" );
+	}
+
+	Vector3 CalculateLeapVelocity()
+	{
+		var origin = PillController.WorldPosition;
+		var target = FindLeapTarget();
+		if ( target.IsValid() )
+		{
+			// HL1 solves a ballistic arc to the target's eye, then caps total launch speed.
+			var gravity = MathF.Max( -Scene.PhysicsWorld.Gravity.z, 1f );
+			var offset = GetTargetEyePosition( target ) - origin;
+			var riseSpeed = MathF.Sqrt( 2f * gravity * MathF.Max( offset.z, MinLeapRise ) );
+			var velocity = ( offset * ( gravity / riseSpeed ) ).WithZ( riseSpeed );
+			if ( velocity.Length > MaxLeapSpeed )
+				velocity = velocity.Normal * MaxLeapSpeed;
+			return velocity;
+		}
+
+		// HL1 no-target fallback: forward with a small upward component so the leap leaves the ground.
+		var forward = Rotation.FromYaw( PillController.EyeAngles.yaw ).Forward;
+		return forward.WithZ( .75f ).Normal * ForwardLeapSpeed;
+	}
+
+	GameObject FindLeapTarget()
+	{
+		var eyePosition = PillController.EyePosition;
+		var forward = PillController.EyeAngles.ToRotation().Forward;
+		var trace = Scene.Trace.Ray( eyePosition, eyePosition + forward * LeapRange )
+			.IgnoreGameObjectHierarchy( Pill.GameObject.Root )
+			.WithoutTags( "trigger" )
+			.Run();
+
+		if ( !trace.Hit || !trace.GameObject.IsValid() )
+			return null;
+
+		var damageable = trace.GameObject.GetComponentInParent<Component.IDamageable>();
+		if ( damageable == null )
+			return null;
+
+		var component = damageable as Component;
+		return component != null && component.GameObject.IsValid() ? component.GameObject : null;
+	}
+
+	Vector3 GetTargetEyePosition( GameObject target )
+	{
+		var targetController = target.GetComponentInParent<PlayerController>();
+		if ( targetController.IsValid() )
+			return targetController.WorldPosition + Vector3.Up * ( targetController.CurrentHeight - targetController.EyeDistanceFromTop );
+
+		var targetNpc = target.GetComponentInParent<Sandbox.Npcs.BaseNpc>();
+		if ( targetNpc.IsValid() )
+			return targetNpc.EyePosition;
+
+		var targetRenderer = target.GetComponentInChildren<SkinnedModelRenderer>();
+		if ( targetRenderer.IsValid() )
+		{
+			var eyes = targetRenderer.GetAttachment( "eyes" );
+			if ( eyes.HasValue )
+				return eyes.Value.Position;
+		}
+
+		return target.GetBounds().Center;
 	}
 
 	void UpdateOwnerLanding()
@@ -105,7 +217,7 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		if ( !_localLeapActive )
 			return;
 
-		if ( !Controller.IsOnGround )
+		if ( !PillController.IsOnGround )
 		{
 			_localLeftGround = true;
 		}
@@ -117,11 +229,28 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		}
 	}
 
+	void UpdateIdleSounds()
+	{
+		if ( !Networking.IsHost || !PillController.IsOnGround || _canBite || _localLeapActive || _lastIdleSoundCheck <= 0.1f )
+			return;
+
+		_lastIdleSoundCheck = 0f;
+
+		// GoldSrc checks a 0.1 chance against a 0..5 roll during each combat think.
+		if ( Random.Shared.Next( 0, 50 ) == 0 )
+			PlaySound( RandomSound( IdleSounds ) );
+	}
+
+	string RandomSound( string[] sounds )
+	{
+		return sounds[Random.Shared.Next( 0, sounds.Length )];
+	}
+
 	void TryBite()
 	{
-		var playerPosition = Controller.Body.IsValid() ? Controller.Body.WorldPosition : Player.WorldPosition;
-		var eyePos = playerPosition + Vector3.Up * MathF.Max( 8f, Controller.BodyHeight * 0.6f );
-		var direction = Controller.EyeAngles.ToRotation().Forward;
+		var playerPosition = PillController.Body.IsValid() ? PillController.Body.WorldPosition : Player.WorldPosition;
+		var eyePos = playerPosition + Vector3.Up * MathF.Max( 8f, PillController.BodyHeight * 0.6f );
+		var direction = PillController.EyeAngles.ToRotation().Forward;
 		var to = eyePos + direction * 5f + Vector3.Down * 5f;
 
 		var trace = Scene.Trace.Box( new Vector3( 8f, 8f, 8f ), eyePos, to )
@@ -162,16 +291,24 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 			return;
 
 		var definition = Definition;
-		var horizontalSpeed = Controller.Velocity.WithZ( 0f ).Length;
+		var horizontalSpeed = PillController.Velocity.WithZ( 0f ).Length;
 		var moveClipSpeed = definition != null ? definition.MoveClipSpeed : 100f;
 		var parameters = renderer.Animation.Parameters;
 		parameters.TrySet( "speed", Math.Clamp( horizontalSpeed / MathF.Max( 1f, moveClipSpeed ), 0f, 1f ) );
 
-		var airborne = !Controller.IsOnGround;
+		var airborne = !PillController.IsOnGround;
 		if ( airborne && !_wasAirborne )
 		{
 			parameters.TrySet( "leap_reset", true );
 			_clearLeapReset = true;
+
+			// HL1's leap animation event sometimes plays a second attack call after attack1.
+			if ( Networking.IsHost )
+			{
+				var attackSound = Random.Shared.Next( 0, AttackSounds.Length );
+				if ( attackSound != 0 )
+					PlaySound( AttackSounds[attackSound] );
+			}
 		}
 		else if ( _clearLeapReset )
 		{
@@ -194,7 +331,9 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		try
 		{
 			var basePath = renderer.Model.ResourcePath;
-			var skeleton = Skeleton.Load( basePath + "/skeleton.skel" );
+			var skeleton = Skeleton.Load( basePath + "/npc.skel" );
+			if ( skeleton == null )
+				skeleton = Skeleton.Load( basePath + "/skeleton.skel" );
 			var idle = Clip.Load( basePath + "/" + definition.IdleClip.ToLowerInvariant() + ".anim" );
 			var move = Clip.Load( basePath + "/" + definition.MoveClip.ToLowerInvariant() + ".anim" );
 			var leap = Clip.Load( basePath + "/" + LeapClip.ToLowerInvariant() + ".anim" );

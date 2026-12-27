@@ -59,6 +59,7 @@ public sealed class PillPlayer : Component
 	PillDefinition _activeDef;
 	bool _bodyWasEnabled = true;
 	GameObject _inventoryHudObject;
+	SkinnedModelRenderer _originalHitboxRenderer;
 
 	protected override void OnStart()
 	{
@@ -119,6 +120,14 @@ public sealed class PillPlayer : Component
 			return;
 
 		BroadcastBehaviorSound( soundPath, GetCurrentWorldPosition() );
+	}
+
+	internal void OnPlayerDamagedHost( PlayerDamageParams damage )
+	{
+		if ( !Networking.IsHost || !IsMorphed || !_behavior.IsValid() )
+			return;
+
+		_behavior.HandlePillDamage( damage );
 	}
 
 	Vector3 GetCurrentWorldPosition()
@@ -187,6 +196,9 @@ public sealed class PillPlayer : Component
 	{
 		if ( !Networking.IsHost ) return;
 
+		if ( _behavior.IsValid() )
+			_behavior.HandlePillDeath();
+
 		ActivePillId = "";
 		_hasSavedHealth = false;
 	}
@@ -196,7 +208,47 @@ public sealed class PillPlayer : Component
 	{
 		if ( string.IsNullOrEmpty( soundPath ) ) return;
 
-		Sound.Play( soundPath, position + Vector3.Up * 50f );
+		SoundHandle handle;
+		if ( soundPath.EndsWith( ".wav", StringComparison.OrdinalIgnoreCase ) )
+		{
+			// Mounted GoldSrc WAVs are registered as WAV-backed .vsnd resources, e.g.
+			// mount://hl1/valve/sound/headcrab/hc_idle1.wav.vsnd.
+			var soundFilePath = soundPath.StartsWith( "mount://", StringComparison.OrdinalIgnoreCase )
+				? soundPath + ".vsnd"
+				: soundPath;
+			var soundFile = SoundFile.Load( soundFilePath );
+			if ( soundFile is null )
+			{
+				if ( Networking.IsHost )
+					Log.Warning( $"Pill sound file not found: '{soundPath}'." );
+				return;
+			}
+
+			handle = Sound.PlayFile( soundFile );
+			if ( handle.IsValid() )
+			{
+				handle.Position = position + Vector3.Up * 50f;
+				handle.Distance = 500f;
+			}
+		}
+		else
+		{
+			handle = Sound.Play( soundPath, position + Vector3.Up * 50f );
+		}
+
+		if ( !handle.IsValid() )
+			return;
+
+		var parent = Controller.IsValid() && Controller.Body.IsValid()
+			? Controller.Body.GameObject
+			: GameObject;
+
+		if ( !parent.IsValid() )
+			return;
+
+		handle.Parent = parent;
+		handle.FollowParent = true;
+		handle.LocalTransform = new Transform( Vector3.Up * 50f );
 	}
 
 	// ---------------------------------------------------------------------
@@ -237,6 +289,8 @@ public sealed class PillPlayer : Component
 		if ( def.BodyRadius.HasValue ) Controller.BodyRadius = def.BodyRadius.Value;
 
 		Controller.DuckButton = def.CanDuck ? _baseDuckButton : "";
+		if ( !def.CanDuck && !IsProxy )
+			Controller.UpdateDucking( false );
 
 		if ( !IsProxy )
 		{
@@ -265,11 +319,10 @@ public sealed class PillPlayer : Component
 			}
 		}
 
-		// Switching off the whole Body object hides the normal body, its clothing and bones together
-		// with anything attached to those bones - weapon world models, their muzzle glow particles
-		// and lights - which component-level hiding missed.
+		// Keep the body object enabled so its hitboxes/damage handling still work while morphed.
+		// HideNonPuppetRenderers() hides the body/clothing/weapon renderers; this avoids losing damage.
 		if ( Player.Body.IsValid() )
-			Player.Body.Enabled = false;
+			Player.Body.Enabled = true;
 
 		if ( def.PuppetPrefab != null )
 			BuildPrefabPuppet( def );
@@ -278,6 +331,7 @@ public sealed class PillPlayer : Component
 
 		AttachBehavior( def );
 		HideNonPuppetRenderers();
+		ConfigureHitboxes();
 	}
 
 	void AttachBehavior( PillDefinition def )
@@ -441,6 +495,8 @@ public sealed class PillPlayer : Component
 		if ( _inventoryHudObject.IsValid() )
 			_inventoryHudObject.Enabled = true;
 		_inventoryHudObject = null;
+
+		RestoreHitboxes();
 	}
 
 	protected override void OnDestroy()
@@ -460,6 +516,8 @@ public sealed class PillPlayer : Component
 		if ( _inventoryHudObject.IsValid() )
 			_inventoryHudObject.Enabled = true;
 		_inventoryHudObject = null;
+
+		RestoreHitboxes();
 	}
 
 	/// <summary>
@@ -482,6 +540,15 @@ public sealed class PillPlayer : Component
 			renderer.Enabled = false;
 			_hiddenRenderers.Add( renderer );
 		}
+
+		// Keep the player's hitboxes active so the morphed player can still take damage.
+		// (The body renderers are hidden above, but hitbox traces depend on ModelHitboxes.)
+		if ( Player.IsValid() && Player.Body.IsValid() )
+		{
+			var hitboxes = Player.Body.Components.Get<Sandbox.ModelHitboxes>( FindMode.EverythingInSelf );
+			if ( hitboxes != null )
+				hitboxes.Enabled = true;
+		}
 	}
 
 	void ShowHiddenRenderers()
@@ -492,6 +559,52 @@ public sealed class PillPlayer : Component
 		}
 
 		_hiddenRenderers.Clear();
+	}
+
+	void ConfigureHitboxes()
+	{
+		if ( !Player.IsValid() || !Player.Body.IsValid() )
+			return;
+
+		var hitboxes = Player.Body.Components.Get<Sandbox.ModelHitboxes>( FindMode.EverythingInSelf );
+		if ( hitboxes == null )
+			return;
+
+		if ( _originalHitboxRenderer == null )
+			_originalHitboxRenderer = hitboxes.Renderer;
+
+		if ( _puppetRenderer.IsValid() && _puppetRenderer.Model != null )
+		{
+			hitboxes.Target = Player.GameObject;
+			hitboxes.Renderer = _puppetRenderer;
+		}
+		else if ( _originalHitboxRenderer.IsValid() )
+		{
+			hitboxes.Target = Player.GameObject;
+			hitboxes.Renderer = _originalHitboxRenderer;
+		}
+
+		hitboxes.Enabled = true;
+	}
+
+	void RestoreHitboxes()
+	{
+		if ( !Player.IsValid() || !Player.Body.IsValid() )
+		{
+			_originalHitboxRenderer = null;
+			return;
+		}
+
+		var hitboxes = Player.Body.Components.Get<Sandbox.ModelHitboxes>( FindMode.EverythingInSelf );
+		if ( hitboxes != null )
+		{
+			hitboxes.Target = Player.GameObject;
+			if ( _originalHitboxRenderer.IsValid() )
+				hitboxes.Renderer = _originalHitboxRenderer;
+			hitboxes.Enabled = true;
+		}
+
+		_originalHitboxRenderer = null;
 	}
 
 	async Task BuildModelPuppet( PillDefinition def )
@@ -530,6 +643,7 @@ public sealed class PillPlayer : Component
 
 		// Let the player controller animate and rotate the puppet as if it were the body.
 		Controller.Renderer = renderer;
+		Controller.UseAnimatorControls = true;
 		renderer.WorldRotation = Rotation.FromYaw( Controller.EyeAngles.yaw );
 	}
 
@@ -590,7 +704,9 @@ public sealed class PillPlayer : Component
 			BuildClipGraph( renderer, def );
 
 		Controller.Renderer = renderer;
+		Controller.UseAnimatorControls = true;
 		renderer.WorldRotation = Rotation.FromYaw( Controller.EyeAngles.yaw );
+		ConfigureHitboxes();
 	}
 
 	void BuildClipGraph( SkinnedModelRenderer renderer, PillDefinition def )
@@ -599,7 +715,9 @@ public sealed class PillPlayer : Component
 		{
 			var basePath = renderer.Model.ResourcePath;
 
-			var skeleton = Skeleton.Load( basePath + "/skeleton.skel" );
+			var skeleton = Skeleton.Load( basePath + "/npc.skel" );
+			if ( skeleton == null )
+				skeleton = Skeleton.Load( basePath + "/skeleton.skel" );
 			var idle = Clip.Load( basePath + "/" + def.IdleClip.ToLowerInvariant() + ".anim" );
 			var move = Clip.Load( basePath + "/" + def.MoveClip.ToLowerInvariant() + ".anim" );
 
