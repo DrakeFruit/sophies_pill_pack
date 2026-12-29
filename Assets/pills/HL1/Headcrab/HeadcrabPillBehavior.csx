@@ -11,6 +11,9 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 	const float LeapTimeout = 2.5f;
 	const float LeapCooldown = 3f;
 	const string LeapClip = "jump";
+	const string IdleClip = "idle1";
+	const string MoveClip = "run";
+	const float MoveClipSpeed = 90f;
 
 	static readonly string[] IdleSounds =
 	{
@@ -73,7 +76,19 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		UpdateIdleSounds();
 
 		if ( IsOwner )
+		{
+			if ( Input.Pressed( "jump" ) && PillController.IsOnGround && !_localLeapActive && _lastLeapTime >= LeapCooldown )
+			{
+				PillController.Jump( CalculateLeapVelocity() );
+				_lastLeapTime = 0f;
+
+				_localLeapActive = true;
+				_localLeftGround = false;
+				RequestAction( "lunge" );
+			}
+
 			UpdateOwnerLanding();
+		}
 
 		UpdateAttackAnimation();
 	}
@@ -137,18 +152,7 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		}
 	}
 
-	protected override void OnPillInput( string input )
-	{
-		if ( input != "jump" || !PillController.IsOnGround || _localLeapActive || _lastLeapTime < LeapCooldown )
-			return;
 
-		PillController.Jump( CalculateLeapVelocity() );
-		_lastLeapTime = 0f;
-
-		_localLeapActive = true;
-		_localLeftGround = false;
-		RequestAction( "lunge" );
-	}
 
 	Vector3 CalculateLeapVelocity()
 	{
@@ -176,7 +180,7 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		var eyePosition = PillController.EyePosition;
 		var forward = PillController.EyeAngles.ToRotation().Forward;
 		var trace = Scene.Trace.Ray( eyePosition, eyePosition + forward * LeapRange )
-			.IgnoreGameObjectHierarchy( Pill.GameObject.Root )
+			.IgnoreGameObjectHierarchy( GameObject.Root )
 			.WithoutTags( "trigger" )
 			.Run();
 
@@ -197,7 +201,7 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		if ( targetController.IsValid() )
 			return targetController.WorldPosition + Vector3.Up * ( targetController.CurrentHeight - targetController.EyeDistanceFromTop );
 
-		var targetNpc = target.GetComponentInParent<Sandbox.Npcs.BaseNpc>();
+		var targetNpc = target.GetComponentInParent<BaseNpc>();
 		if ( targetNpc.IsValid() )
 			return targetNpc.EyePosition;
 
@@ -254,7 +258,7 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		var to = eyePos + direction * 5f + Vector3.Down * 5f;
 
 		var trace = Scene.Trace.Box( new Vector3( 8f, 8f, 8f ), eyePos, to )
-			.IgnoreGameObjectHierarchy( Pill.GameObject.Root )
+			.IgnoreGameObjectHierarchy( GameObject.Root )
 			.WithoutTags( "trigger" )
 			.Run();
 
@@ -290,11 +294,9 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 		if ( _attackGraph == null )
 			return;
 
-		var definition = Definition;
 		var horizontalSpeed = PillController.Velocity.WithZ( 0f ).Length;
-		var moveClipSpeed = definition != null ? definition.MoveClipSpeed : 100f;
 		var parameters = renderer.Animation.Parameters;
-		parameters.TrySet( "speed", Math.Clamp( horizontalSpeed / MathF.Max( 1f, moveClipSpeed ), 0f, 1f ) );
+		parameters.TrySet( "speed", Math.Clamp( horizontalSpeed / MathF.Max( 1f, MoveClipSpeed ), 0f, 1f ) );
 
 		var airborne = !PillController.IsOnGround;
 		if ( airborne && !_wasAirborne )
@@ -324,18 +326,14 @@ public sealed class HeadcrabPillBehavior : PillBehavior
 	{
 		_graphRenderer = renderer;
 
-		var definition = Definition;
-		if ( definition == null || string.IsNullOrEmpty( definition.IdleClip ) || string.IsNullOrEmpty( definition.MoveClip ) )
-			return;
-
 		try
 		{
 			var basePath = renderer.Model.ResourcePath;
-			var skeleton = Skeleton.Load( basePath + "/npc.skel" );
+			var skeleton = Skeleton.Load( basePath + "/skeleton.skel" );
 			if ( skeleton == null )
-				skeleton = Skeleton.Load( basePath + "/skeleton.skel" );
-			var idle = Clip.Load( basePath + "/" + definition.IdleClip.ToLowerInvariant() + ".anim" );
-			var move = Clip.Load( basePath + "/" + definition.MoveClip.ToLowerInvariant() + ".anim" );
+				skeleton = Skeleton.Load( basePath + "/npc.skel" );
+			var idle = Clip.Load( basePath + "/" + IdleClip + ".anim" );
+			var move = Clip.Load( basePath + "/" + MoveClip + ".anim" );
 			var leap = Clip.Load( basePath + "/" + LeapClip.ToLowerInvariant() + ".anim" );
 
 			if ( idle == null || move == null || leap == null )

@@ -1,0 +1,438 @@
+{
+  "RootObject": {
+    "__guid": "5a8ad670-bfbe-4244-9901-1872ab476545",
+    "__version": 2,
+    "Flags": 0,
+    "Name": "scientist",
+    "Position": "0,0,0",
+    "Rotation": "0,0,0,1",
+    "Scale": "1,1,1",
+    "Tags": "",
+    "Enabled": true,
+    "NetworkMode": 1,
+    "NetworkFlags": 0,
+    "NetworkOrphaned": 1,
+    "NetworkTransmit": true,
+    "OwnerTransfer": 1,
+    "Components": [
+      {
+        "__type": "Sandbox.PlayerController",
+        "__guid": "a17ee9c5-1d78-4354-a8ee-ce045bb9be7a",
+        "__enabled": true,
+        "Flags": 0,
+        "__version": 1,
+        "AccelerationTime": 0.05,
+        "AimStrengthBody": 1,
+        "AimStrengthEyes": 1,
+        "AimStrengthHead": 1,
+        "AirFriction": 0,
+        "AltMoveButton": "run",
+        "Body": {
+          "_type": "component",
+          "component_id": "997e27ea-750b-4059-89a9-a4c3a931568e",
+          "go": "5a8ad670-bfbe-4244-9901-1872ab476545",
+          "component_type": "Rigidbody"
+        },
+        "BodyCollisionTags": "playercontroller",
+        "BodyHeight": 72,
+        "BodyMass": 90,
+        "BodyRadius": 16,
+        "BrakePower": 1.25,
+        "CameraCollisionIgnore": "",
+        "CameraOffset": "96,0,-4",
+        "CastShadowsInFirstPerson": true,
+        "ColliderObject": {
+          "_type": "gameobject",
+          "go": "a89a99f0-90d5-492d-b505-7cc716d85493"
+        },
+        "CoyoteTime": 0.19,
+        "DeaccelerationTime": 0.1,
+        "DuckButton": "duck",
+        "DuckDuration": 0.1,
+        "DuckedHeight": 36,
+        "DuckedSpeed": 110,
+        "EnableFootstepSounds": true,
+        "EnableJumpBoost": false,
+        "EnablePressing": true,
+        "DuckedEyeDistanceFromTop": 8,
+        "EyeDistanceFromTop": 8,
+        "FootstepMixer": {
+          "Name": "game",
+          "Id": "2d9828d0-7984-4843-b6b2-22d4336497d5"
+        },
+        "FootstepVolume": 2,
+        "HideBodyInFirstPerson": true,
+        "HoldToJump": false,
+        "JumpSpeed": 0,
+        "LookSensitivity": 1,
+        "OnComponentDestroy": null,
+        "OnComponentDisabled": null,
+        "OnComponentEnabled": null,
+        "OnComponentFixedUpdate": null,
+        "OnComponentStart": null,
+        "OnComponentUpdate": null,
+        "PitchClamp": 90,
+        "ReachLength": 130,
+        "Renderer": {
+          "_type": "component",
+          "component_id": "e049c198-8370-4143-9ec9-5ee20e639c1a",
+          "go": "8ca6eaa5-6a8c-45ef-978a-792fbe72adf0",
+          "component_type": "SkinnedModelRenderer"
+        },
+        "RotateWithGround": true,
+        "RotationAngleLimit": 45,
+        "RotationSpeed": 1,
+        "GroundedSlideSkid": true,
+        "RunByDefault": false,
+        "RunSpeed": 85,
+        "ShowArmsInFirstPerson": false,
+        "ShowColliderComponents": true,
+        "ShowRigidbodyComponent": true,
+        "ThirdPerson": true,
+        "ToggleCameraModeButton": "view",
+        "UnduckDuration": 0.1,
+        "UseAnimatorControls": true,
+        "UseButton": "use",
+        "UseCameraControls": true,
+        "UseFirstPersonAnimation": true,
+        "UseFovFromPreferences": true,
+        "UseInputControls": true,
+        "UseLookControls": true,
+        "WalkSpeed": 85
+      },
+      {
+        "__type": "Sandbox.Rigidbody",
+        "__guid": "997e27ea-750b-4059-89a9-a4c3a931568e",
+        "__enabled": true,
+        "Flags": 0,
+        "AngularDamping": 1,
+        "EnableImpactDamage": true,
+        "EnhancedCcd": false,
+        "Gravity": false,
+        "GravityScale": 1,
+        "ImpactDamage": 0,
+        "InertiaScale": 1,
+        "LinearDamping": 0,
+        "Locking": {
+          "X": false,
+          "Y": false,
+          "Z": false,
+          "Pitch": true,
+          "Yaw": true,
+          "Roll": true
+        },
+        "MassCenterOverride": "0,0,36",
+        "MassOverride": 500,
+        "MinImpactDamageSpeed": 500,
+        "MotionEnabled": true,
+        "OnComponentDestroy": null,
+        "OnComponentDisabled": null,
+        "OnComponentEnabled": null,
+        "OnComponentFixedUpdate": null,
+        "OnComponentStart": null,
+        "OnComponentUpdate": null,
+        "OverrideMassCenter": true,
+        "RigidbodyFlags": "DisableCollisionSounds",
+        "SleepThreshold": 2,
+        "StartAsleep": false
+      },
+      {
+        "__type": "ScientistPillBehavior",
+        "__guid": "c1ab0eac-0953-4b26-8ad9-8276ddd74545",
+        "__enabled": true,
+        "Flags": 0,
+        "OnComponentDestroy": null,
+        "OnComponentDisabled": null,
+        "OnComponentEnabled": null,
+        "OnComponentFixedUpdate": null,
+        "OnComponentStart": null,
+        "OnComponentUpdate": null
+      }
+    ],
+    "Children": [
+      {
+        "__guid": "8ca6eaa5-6a8c-45ef-978a-792fbe72adf0",
+        "__version": 2,
+        "Flags": 0,
+        "Name": "Body",
+        "Position": "0,0,0",
+        "Rotation": "0,0,0,1",
+        "Scale": "1,1,1",
+        "Tags": "",
+        "Enabled": true,
+        "NetworkMode": 1,
+        "NetworkFlags": 0,
+        "NetworkOrphaned": 1,
+        "NetworkTransmit": true,
+        "OwnerTransfer": 1,
+        "Components": [
+          {
+            "__type": "Sandbox.SkinnedModelRenderer",
+            "__guid": "e049c198-8370-4143-9ec9-5ee20e639c1a",
+            "__enabled": true,
+            "Flags": 0,
+            "Animation": {
+              "Graph": "animations/sandbox_player.ag",
+              "Parameters": {
+                "floats": {
+                  "scale_height": 1,
+                  "scale_heel": 0
+                }
+              }
+            },
+            "AnimationGraph": null,
+            "BodyGroups": 2363393,
+            "BoneMergeTarget": null,
+            "CreateAttachments": false,
+            "CreateBoneObjects": true,
+            "DeformationMode": "Normal",
+            "LightmapOffset": null,
+            "LodOverride": null,
+            "LowDetailAnimation": false,
+            "MaterialGroup": "default",
+            "MaterialOverride": null,
+            "Materials": null,
+            "Model": {
+              "Id": "318496b2-dea3-4b17-af27-b0657ee2ab94",
+              "Path": "models/citizen_human/human.vmdl"
+            },
+            "Morphs": {},
+            "OnComponentDestroy": null,
+            "OnComponentDisabled": null,
+            "OnComponentEnabled": null,
+            "OnComponentFixedUpdate": null,
+            "OnComponentStart": null,
+            "OnComponentUpdate": null,
+            "Parameters": {},
+            "PlaybackRate": 1,
+            "RenderOptions": {
+              "GameLayer": true,
+              "OverlayLayer": false,
+              "BloomLayer": false,
+              "AfterUILayer": false
+            },
+            "RenderType": "On",
+            "Sequence": {
+              "Name": null,
+              "Looping": true,
+              "Blending": false
+            },
+            "Tint": "1,1,1,1",
+            "UseAnimGraph": true
+          },
+          {
+            "__type": "Sandbox.ModelHitboxes",
+            "__guid": "9eb2a987-e104-4113-9e1a-cb0421430011",
+            "__enabled": true,
+            "Flags": 0,
+            "OnComponentDestroy": null,
+            "OnComponentDisabled": null,
+            "OnComponentEnabled": null,
+            "OnComponentFixedUpdate": null,
+            "OnComponentStart": null,
+            "OnComponentUpdate": null,
+            "Renderer": {
+              "_type": "component",
+              "component_id": "e049c198-8370-4143-9ec9-5ee20e639c1a",
+              "go": "8ca6eaa5-6a8c-45ef-978a-792fbe72adf0",
+              "component_type": "SkinnedModelRenderer"
+            },
+            "Target": {
+              "_type": "gameobject",
+              "go": "5a8ad670-bfbe-4244-9901-1872ab476545"
+            }
+          },
+          {
+            "__type": "Sandbox.Dresser",
+            "__guid": "205eeec6-9ab9-43dc-9596-a71e11087d14",
+            "__enabled": true,
+            "Flags": 0,
+            "ApplyHeightScale": true,
+            "BodyTarget": {
+              "_type": "component",
+              "component_id": "e049c198-8370-4143-9ec9-5ee20e639c1a",
+              "go": "8ca6eaa5-6a8c-45ef-978a-792fbe72adf0",
+              "component_type": "SkinnedModelRenderer"
+            },
+            "ChestSize": 0.5,
+            "ChinSize": 0,
+            "Clothing": [
+              {
+                "Clothing": {
+                  "Id": "cb65e00c-3830-4cd8-a2a5-a2d52b19b2f9",
+                  "Path": "models/citizen_clothes/shirt/flannel_shirt/variations/blue_shirt/blue_shirt.clothing"
+                }
+              },
+              {
+                "Clothing": {
+                  "Id": "6728630a-cec6-43e7-bf40-8c3e94c97de1",
+                  "Path": "models/citizen_clothes/jacket/labcoat/labcoat.clothing"
+                }
+              },
+              {
+                "Clothing": {
+                  "Id": "778ff773-2000-4cb5-8ab7-d8461d804115",
+                  "Path": "models/citizen_clothes/hair/hair_balding/hair_baldingbrown.clothing"
+                },
+                "Tint": 0
+              },
+              {
+                "Clothing": {
+                  "Id": "a69dd926-ff63-4953-bcc3-811b918d7981",
+                  "Path": "models/citizen_clothes/trousers/loosetrousers/loose_trousers.clothing"
+                }
+              },
+              {
+                "Clothing": {
+                  "Id": "ac691bb6-27ca-4897-9363-1c707b16d34e",
+                  "Path": "models/citizen_clothes/shoes/boots/black_boots.clothing"
+                }
+              },
+              {
+                "Clothing": {
+                  "Id": "06941b88-2575-43da-857d-5a8bd580fde5",
+                  "Path": "models/citizen_clothes/hair/moustache/moustache.clothing"
+                },
+                "Tint": 0.05999998
+              },
+              {
+                "Clothing": "models/citizen_clothes/hair/eyebrows_bushy/eyebrows_bushy.clothing",
+                "Tint": 0.1
+              },
+              {
+                "Clothing": {
+                  "Id": "996e506d-fa15-4c30-8d05-ce21b818bd4d",
+                  "Path": "models/citizen_clothes/body/human03.clothing"
+                }
+              }
+            ],
+            "EyeAlign": 0.5,
+            "EyeColor": 0,
+            "HeadShape": 0.5,
+            "ManualAge": 0.65923566,
+            "ManualHeight": 0.5,
+            "ManualTint": 0.06687898,
+            "NeckSize": 0,
+            "NoseSize": 0,
+            "OnComponentDestroy": null,
+            "OnComponentDisabled": null,
+            "OnComponentEnabled": null,
+            "OnComponentFixedUpdate": null,
+            "OnComponentStart": null,
+            "OnComponentUpdate": null,
+            "RemoveUnownedItems": true,
+            "Source": "Manual",
+            "WaistSize": 0.5,
+            "WorkshopItems": []
+          }
+        ],
+        "Children": []
+      },
+      {
+        "__guid": "a89a99f0-90d5-492d-b505-7cc716d85493",
+        "__version": 2,
+        "Flags": 0,
+        "Name": "Colliders",
+        "Position": "0,0,0",
+        "Rotation": "0,0,0,1",
+        "Scale": "1,1,1",
+        "Tags": "",
+        "Enabled": true,
+        "NetworkMode": 1,
+        "NetworkFlags": 0,
+        "NetworkOrphaned": 1,
+        "NetworkTransmit": true,
+        "OwnerTransfer": 1,
+        "Components": [
+          {
+            "__type": "Sandbox.CapsuleCollider",
+            "__guid": "998c5a1c-72ab-4548-aef9-cbb3fb844b1f",
+            "__enabled": true,
+            "Flags": 0,
+            "ColliderFlags": 0,
+            "Elasticity": 0,
+            "End": "0,0,36",
+            "Friction": 0,
+            "IsTrigger": false,
+            "OnComponentDestroy": null,
+            "OnComponentDisabled": null,
+            "OnComponentEnabled": null,
+            "OnComponentFixedUpdate": null,
+            "OnComponentStart": null,
+            "OnComponentUpdate": null,
+            "OnObjectTriggerEnter": null,
+            "OnObjectTriggerExit": null,
+            "OnTriggerEnter": null,
+            "OnTriggerExit": null,
+            "Radius": 8.0,
+            "RollingResistance": null,
+            "Start": "0,0,64",
+            "Static": false,
+            "Surface": null,
+            "SurfaceVelocity": "0,0,0"
+          },
+          {
+            "__type": "Sandbox.BoxCollider",
+            "__guid": "41179a9e-dca6-4b33-9b5d-f907e1e57f35",
+            "__enabled": true,
+            "Flags": 0,
+            "Center": "0,0,18",
+            "ColliderFlags": 0,
+            "Elasticity": 0,
+            "Friction": 0,
+            "IsTrigger": false,
+            "OnComponentDestroy": null,
+            "OnComponentDisabled": null,
+            "OnComponentEnabled": null,
+            "OnComponentFixedUpdate": null,
+            "OnComponentStart": null,
+            "OnComponentUpdate": null,
+            "OnObjectTriggerEnter": null,
+            "OnObjectTriggerExit": null,
+            "OnTriggerEnter": null,
+            "OnTriggerExit": null,
+            "RollingResistance": null,
+            "Scale": "16,16,36",
+            "Static": false,
+            "Surface": null,
+            "SurfaceVelocity": "0,0,0"
+          }
+        ],
+        "Children": []
+      }
+    ],
+    "__properties": {
+      "NetworkInterpolation": true,
+      "PhysicsMode": "Physics3D",
+      "TimeScale": 1,
+      "WantsSystemScene": true,
+      "Metadata": {},
+      "NavMesh": {
+        "Enabled": false,
+        "IncludeStaticBodies": true,
+        "IncludeKeyframedBodies": true,
+        "EditorAutoUpdate": false,
+        "AgentHeight": 64,
+        "AgentRadius": 16,
+        "AgentStepSize": 18,
+        "AgentMaxSlope": 40,
+        "GenerateLinks": false,
+        "AgentMaxDrop": 192,
+        "AgentMaxJumpDistance": 250,
+        "AgentMaxJumpHeight": 80,
+        "ExcludedBodies": "nonav",
+        "IncludedBodies": "",
+        "DeferGeneration": false,
+        "CustomBounds": false
+      }
+    },
+    "__variables": []
+  },
+  "ResourceVersion": 2,
+  "ShowInMenu": false,
+  "MenuPath": null,
+  "MenuIcon": null,
+  "DontBreakAsTemplate": false,
+  "__references": [],
+  "__version": 2
+}

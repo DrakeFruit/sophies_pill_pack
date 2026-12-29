@@ -4,10 +4,11 @@
 /// </summary>
 public static class PillUtil
 {
+	/// <summary>The pill state of a player's connection. Found through PlayerData, so it still resolves while the body is a pill.</summary>
 	public static PillPlayer GetPillPlayer( Player player )
 	{
-		if ( player == null || !player.IsValid() ) return null;
-		return GetPillPlayer( player.GameObject );
+		if ( player == null || !player.IsValid() || !player.PlayerData.IsValid() ) return null;
+		return GetPillPlayer( player.PlayerData.GameObject );
 	}
 
 	public static PillPlayer GetPillPlayer( GameObject go )

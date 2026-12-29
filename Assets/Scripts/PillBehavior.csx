@@ -1,7 +1,7 @@
 /// <summary>
-/// Base class for optional, pill-specific runtime behavior. Set PillDefinition.BehaviorClass to
-/// the TypeLibrary name of a derived component. The pill system attaches it while morphed and
-/// removes it on restore; packs can add their own derived scripts without changing the core.
+/// Base class for pill-specific runtime behavior authored as a component on the pill's body prefab.
+/// PillPlayer finds it on the spawned prefab, attaches it while morphed, and detaches it on restore;
+/// packs can add their own derived scripts without changing the core.
 /// </summary>
 [Category( "Pills" )]
 public class PillBehavior : Component
@@ -13,7 +13,7 @@ public class PillBehavior : Component
 	public PillDefinition Definition => Pill.IsValid() ? Pill.ActivePill : null;
 
 	/// <summary>Player controlled by this pill.</summary>
-	public Player Player => Pill.IsValid() ? Pill.Player : null;
+	public Player Player => Pill.IsValid() ? Pill.BodyPlayer : null;
 
 	/// <summary>Player controller used by this pill.</summary>
 	public PlayerController PillController => Pill.IsValid() ? Pill.Controller : null;
@@ -66,12 +66,6 @@ public class PillBehavior : Component
 			OnPillDied();
 	}
 
-	internal void HandlePillInput( string input )
-	{
-		if ( Pill.IsValid() && Pill.IsMorphed )
-			OnPillInput( input );
-	}
-
 	/// <summary>Called on every peer when the selected behavior is attached.</summary>
 	protected virtual void OnPillActivated() { }
 
@@ -89,9 +83,6 @@ public class PillBehavior : Component
 
 	/// <summary>Host-side hook before the player dies and the pill is cleared.</summary>
 	protected virtual void OnPillDied() { }
-
-	/// <summary>Owner input hook. Input names are sampled by PillPlayer and dispatched here.</summary>
-	protected virtual void OnPillInput( string input ) { }
 
 	/// <summary>
 	/// Host-side action hook for owner requests. Each behavior defines its own action names and

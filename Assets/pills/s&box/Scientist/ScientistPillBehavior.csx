@@ -18,9 +18,9 @@ public sealed class ScientistPillBehavior : PillBehavior
 			PlaySound( VoiceLines[0] );
 	}
 
-	protected override void OnPillInput( string input )
+	protected override void OnPillUpdate()
 	{
-		if ( input == "attack1" && IsOwner && _lastAttackVoice > 0.4f )
+		if ( IsOwner && Input.Pressed( "attack1" ) && _lastAttackVoice > 3f )
 		{
 			_lastAttackVoice = 0f;
 			RequestAction( "attack" );
