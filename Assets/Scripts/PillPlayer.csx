@@ -95,6 +95,11 @@ public sealed class PillPlayer : Component
 	GameObject _stalePillBody;
 	bool _wasMorphed;
 
+	// Ragdolls made from GoldSrc models have prefixed pelvis bone names, which the sandbox death
+	// camera doesn't find. Models without physics data also need a small fallback ragdoll.
+	List<PillRagdollEntry> _fixedRagdolls = new();
+	Vector3 _lastBodyVelocity;
+
 	protected override void OnDestroy()
 	{
 		if ( _humanParked || _humanRootParked )
@@ -105,6 +110,7 @@ public sealed class PillPlayer : Component
 				DiscardHumanState();
 		}
 
+		CleanupFixedRagdolls();
 		ClearPillBody( Networking.IsHost );
 		_human = null;
 		_humanPlayer = null;
@@ -1015,13 +1021,366 @@ public sealed class PillPlayer : Component
 
 	protected override void OnUpdate()
 	{
+		if ( _pillBody != null && _pillBody.IsValid() )
+		{
+			var controller = _pillBody.Components.Get<PlayerController>();
+			if ( controller != null && controller.IsValid() )
+				_lastBodyVelocity = controller.Velocity;
+		}
+
 		if ( Networking.IsHost )
 			HostUpdate();
 		else
 			ClientUpdate();
 
+		FixPillDeathRagdolls();
+
 		if ( _behavior.IsValid() )
 			_behavior.UpdatePillBehavior();
+	}
+
+	void FixPillDeathRagdolls()
+	{
+		// Update every corpse we've adapted: drive the custom physics pose (when present) and keep
+		// the hidden human "pelvis" bone aligned for the sandbox death camera.
+		for ( var i = _fixedRagdolls.Count - 1; i >= 0; i-- )
+		{
+			var entry = _fixedRagdolls[i];
+			if ( entry == null || entry.Root == null || !entry.Root.IsValid() || entry.Root.IsDestroyed
+				|| entry.Proxy == null || !entry.Proxy.IsValid() )
+			{
+				DestroyRagdollEntry( entry );
+				_fixedRagdolls.RemoveAt( i );
+				continue;
+			}
+
+			Vector3 pelvisWorld;
+			if ( entry.CustomBodies.Count > 0 )
+			{
+				UpdateCustomRagdollPose( entry );
+
+				var pelvisBody = entry.CustomBodies[0];
+				if ( pelvisBody == null || !pelvisBody.IsValid() ) continue;
+				pelvisWorld = pelvisBody.WorldTransform.Position;
+			}
+			else
+			{
+				if ( entry.Visual == null || !entry.Visual.IsValid() || entry.Visual.Model == null ) continue;
+				var boneIndex = entry.SourcePelvisBone;
+				if ( boneIndex < 0 || boneIndex >= entry.Visual.Model.Bones.AllBones.Count ) continue;
+
+				var sourceBone = entry.Visual.Model.Bones.AllBones[boneIndex];
+				if ( !entry.Visual.TryGetBoneTransform( sourceBone, out var sourceTx ) ) continue;
+				pelvisWorld = sourceTx.Position;
+			}
+
+			if ( entry.Proxy.Model == null ) continue;
+			var targetBone = entry.Proxy.Model.Bones.GetBone( "pelvis" );
+			if ( targetBone == null ) continue;
+
+			entry.Proxy.SetBoneTransform( targetBone, entry.Proxy.WorldTransform.ToLocal( new Transform( pelvisWorld ) ) );
+		}
+
+		// Look for new ragdolls belonging to this player; ordinary human ragdolls already have a
+		// "pelvis" bone and are left alone.
+		foreach ( var target in Game.ActiveScene.GetAllComponents<DeathCameraTarget>() )
+		{
+			if ( target == null || !target.IsValid() || target.Connection != Network.Owner ) continue;
+
+			var root = target.GameObject;
+			if ( root == null || !root.IsValid() || root.IsDestroyed ) continue;
+			if ( ContainsRagdollRoot( root ) ) continue;
+
+			var renderer = root.Components.Get<SkinnedModelRenderer>( FindMode.InSelf | FindMode.Enabled );
+			if ( renderer == null || !renderer.IsValid() || renderer.Model == null ) continue;
+			if ( renderer.Model.Bones.GetBone( "pelvis" ) != null ) continue;
+
+			var physics = root.Components.Get<ModelPhysics>( FindMode.InSelf | FindMode.Enabled );
+			if ( physics == null || !physics.IsValid() ) continue;
+
+			var pelvisIndex = FindPelvisBone( renderer.Model );
+			if ( pelvisIndex < 0 ) continue;
+
+			InstallRagdollCameraProxy( root, renderer, physics, pelvisIndex );
+		}
+	}
+
+	bool ContainsRagdollRoot( GameObject root )
+	{
+		foreach ( var entry in _fixedRagdolls )
+		{
+			if ( entry != null && entry.Root == root ) return true;
+		}
+		return false;
+	}
+
+	static int FindPelvisBone( Model model )
+	{
+		if ( model == null ) return -1;
+		var bones = model.Bones.AllBones;
+		for ( var i = 0; i < bones.Count; i++ )
+		{
+			var name = bones[i].Name;
+			if ( string.Equals( name, "pelvis", StringComparison.OrdinalIgnoreCase )
+				|| name.EndsWith( "Pelvis", StringComparison.OrdinalIgnoreCase )
+				|| name.EndsWith( ".Pelvis", StringComparison.OrdinalIgnoreCase ) )
+				return i;
+		}
+
+		// Models like HL2's pigeon use a body bone rather than a pelvis named bone.
+		for ( var i = 0; i < bones.Count; i++ )
+		{
+			var name = bones[i].Name;
+			if ( string.Equals( name, "body", StringComparison.OrdinalIgnoreCase )
+				|| name.EndsWith( ".Body", StringComparison.OrdinalIgnoreCase )
+				|| name.EndsWith( "Body", StringComparison.OrdinalIgnoreCase ) )
+				return i;
+		}
+
+		return bones.Count > 0 ? 0 : -1;
+	}
+
+	static int FindHeadBone( Model model )
+	{
+		if ( model == null ) return -1;
+		var bones = model.Bones.AllBones;
+		for ( var i = 0; i < bones.Count; i++ )
+		{
+			var name = bones[i].Name;
+			if ( string.Equals( name, "head", StringComparison.OrdinalIgnoreCase )
+				|| name.EndsWith( "Head", StringComparison.OrdinalIgnoreCase )
+				|| name.EndsWith( ".Head", StringComparison.OrdinalIgnoreCase ) )
+				return i;
+		}
+		return -1;
+	}
+
+
+	void InstallRagdollCameraProxy( GameObject root, SkinnedModelRenderer originalRenderer, ModelPhysics physics, int pelvisIndex )
+	{
+		var model = originalRenderer.Model;
+		var worldBones = originalRenderer.GetBoneTransforms( true );
+
+		var visualGo = new GameObject( root, true, "PillRagdollVisual" );
+		visualGo.LocalPosition = Vector3.Zero;
+		visualGo.LocalRotation = Rotation.Identity;
+		visualGo.LocalScale = Vector3.One;
+
+		var visual = visualGo.Components.Create<SkinnedModelRenderer>();
+		if ( visual == null ) return;
+		visual.CopyFrom( originalRenderer );
+		visual.UseAnimGraph = false;
+
+		// Re-point any clothing bone merges at the new visible renderer.
+		foreach ( var child in root.Children )
+		{
+			if ( child == visualGo ) continue;
+			foreach ( var childRenderer in child.Components.GetAll<SkinnedModelRenderer>( FindMode.InSelf | FindMode.Enabled ) )
+			{
+				if ( childRenderer.BoneMergeTarget == originalRenderer )
+					childRenderer.BoneMergeTarget = visual;
+			}
+		}
+
+		physics.Renderer = visual;
+
+		var entry = new PillRagdollEntry();
+		entry.Root = root;
+		entry.Visual = visual;
+		entry.SourcePelvisBone = pelvisIndex;
+
+		// Models without authored physics (such as the HL2 seagull) get a small two-body fallback:
+		// a pelvis/body box and a head sphere joined at the neck.
+		if ( physics.Bodies.Count == 0 )
+		{
+			var headIndex = FindHeadBone( model );
+			if ( headIndex >= 0 && pelvisIndex < worldBones.Length && headIndex < worldBones.Length )
+				CreateFallbackRagdoll( entry, model, worldBones, pelvisIndex, headIndex );
+		}
+
+		// Add a hidden renderer on the ragdoll root with a standard "pelvis" bone for the sandbox
+		// death camera to orbit.
+		var proxy = root.Components.Create<SkinnedModelRenderer>();
+		if ( proxy == null ) return;
+
+		proxy.Model = Model.Load( "models/citizen_human/human.vmdl" );
+		proxy.UseAnimGraph = false;
+		proxy.RenderType = ModelRenderer.ShadowRenderType.Off;
+		proxy.RenderOptions.Game = false;
+		proxy.RenderOptions.Overlay = false;
+		proxy.RenderOptions.Bloom = false;
+		proxy.RenderOptions.AfterUI = false;
+		entry.Proxy = proxy;
+
+		originalRenderer.Enabled = false;
+		originalRenderer.Destroy();
+
+		if ( proxy.Model == null )
+		{
+			DestroyRagdollEntry( entry );
+			return;
+		}
+
+		_fixedRagdolls.Add( entry );
+	}
+
+	void CreateFallbackRagdoll( PillRagdollEntry entry, Model model, Transform[] worldBones, int pelvisIndex, int headIndex )
+	{
+		var pelvisWorld = worldBones[pelvisIndex];
+		var headWorld = worldBones[headIndex];
+		var pelvisBone = model.Bones.AllBones[pelvisIndex];
+		var headBone = model.Bones.AllBones[headIndex];
+
+		var visualTransform = entry.Visual.WorldTransform;
+		var pelvisModel = visualTransform.ToLocal( pelvisWorld );
+		var headModel = visualTransform.ToLocal( headWorld );
+
+		var pelvisBody = CreateRagdollBody( "PillRagdollPelvis", pelvisWorld, true, 3f );
+		if ( pelvisBody == null ) return;
+
+		var headBody = CreateRagdollBody( "PillRagdollHead", headWorld, false, 0.6f );
+		if ( headBody == null )
+		{
+			pelvisBody.GameObject.Destroy();
+			return;
+		}
+
+		var pelvisRb = pelvisBody.Components.Get<Rigidbody>( FindMode.InSelf | FindMode.Enabled );
+		var headRb = headBody.Components.Get<Rigidbody>( FindMode.InSelf | FindMode.Enabled );
+		if ( pelvisRb == null || headRb == null )
+		{
+			pelvisBody.Destroy();
+			headBody.Destroy();
+			return;
+		}
+
+		// Initial motion: carry a little of the pill's velocity into the corpse.
+		pelvisRb.Velocity = _lastBodyVelocity;
+		headRb.Velocity = _lastBodyVelocity;
+		pelvisRb.AngularVelocity = new Vector3( 0.25f, 0.5f, 0.1f );
+
+		// Capture the bind-pose offset of every bone relative to the pelvis or head body so the
+		// whole seagull follows the two simulated bodies.
+		var bones = model.Bones.AllBones;
+		for ( var i = 0; i < bones.Count && i < worldBones.Length; i++ )
+		{
+			var bone = bones[i];
+			var boneModel = visualTransform.ToLocal( worldBones[i] );
+			var drivenByHead = false;
+			for ( var current = bone; current != null; current = current.Parent )
+			{
+				if ( current == headBone )
+				{
+					drivenByHead = true;
+					break;
+				}
+			}
+			var offset = drivenByHead ? headModel.ToLocal( boneModel ) : pelvisModel.ToLocal( boneModel );
+
+			entry.CustomBoneIndices.Add( i );
+			entry.CustomHeadDriven.Add( drivenByHead );
+			entry.CustomOffsets.Add( offset );
+		}
+
+		entry.CustomBodies.Add( pelvisRb );
+		entry.CustomBodies.Add( headRb );
+
+		var jointWorld = worldBones[headBone.Parent != null ? headBone.Parent.Index : headIndex];
+		var joint = pelvisBody.Components.Create<BallJoint>( false );
+		if ( joint != null )
+		{
+			joint.AnchorBody = pelvisBody;
+			joint.Body = headBody;
+			joint.Attachment = Joint.AttachmentMode.LocalFrames;
+			joint.LocalFrame1 = pelvisWorld.ToLocal( jointWorld );
+			joint.LocalFrame2 = headWorld.ToLocal( jointWorld );
+			joint.EnableCollision = false;
+			joint.BreakForce = 10000f;
+			joint.BreakTorque = 10000f;
+			joint.Enabled = true;
+		}
+	}
+
+	GameObject CreateRagdollBody( string name, Transform boneWorld, bool isPelvis, float mass )
+	{
+		var go = new GameObject( true, name );
+		go.Tags.Add( "ragdoll" );
+		go.WorldTransform = boneWorld;
+
+		var rigidbody = go.Components.Create<Rigidbody>( false );
+		if ( rigidbody == null )
+		{
+			go.Destroy();
+			return null;
+		}
+
+		rigidbody.MotionEnabled = true;
+		rigidbody.Gravity = true;
+		rigidbody.LinearDamping = 0.3f;
+		rigidbody.AngularDamping = 0.5f;
+		rigidbody.MassOverride = mass;
+
+		if ( isPelvis )
+		{
+			var box = go.Components.Create<BoxCollider>();
+			if ( box != null )
+			{
+				box.Center = new Vector3( -2.5f, 0f, 1.3f );
+				box.Scale = new Vector3( 18f, 46f, 12f );
+			}
+		}
+		else
+		{
+			var sphere = go.Components.Create<SphereCollider>();
+			if ( sphere != null )
+				sphere.Radius = 5f;
+		}
+
+		rigidbody.Enabled = true;
+		return go;
+	}
+
+	void UpdateCustomRagdollPose( PillRagdollEntry entry )
+	{
+		if ( entry.Visual == null || !entry.Visual.IsValid() || entry.Visual.Model == null ) return;
+		if ( entry.CustomBodies.Count < 2 ) return;
+
+		var pelvisBody = entry.CustomBodies[0];
+		var headBody = entry.CustomBodies[1];
+		if ( pelvisBody == null || !pelvisBody.IsValid() || headBody == null || !headBody.IsValid() ) return;
+
+		var visualTransform = entry.Visual.WorldTransform;
+		var pelvisModel = visualTransform.ToLocal( pelvisBody.WorldTransform );
+		var headModel = visualTransform.ToLocal( headBody.WorldTransform );
+		var bones = entry.Visual.Model.Bones.AllBones;
+
+		for ( var i = 0; i < entry.CustomBoneIndices.Count; i++ )
+		{
+			var boneIndex = entry.CustomBoneIndices[i];
+			if ( boneIndex < 0 || boneIndex >= bones.Count ) continue;
+
+			var baseModel = entry.CustomHeadDriven[i] ? headModel : pelvisModel;
+			var boneModel = baseModel.ToWorld( entry.CustomOffsets[i] );
+			entry.Visual.SetBoneTransform( bones[boneIndex], boneModel );
+		}
+	}
+
+	void DestroyRagdollEntry( PillRagdollEntry entry )
+	{
+		if ( entry == null ) return;
+		foreach ( var body in entry.CustomBodies )
+		{
+			if ( body != null && body.IsValid() && body.GameObject.IsValid() && !body.GameObject.IsDestroyed )
+				body.GameObject.Destroy();
+		}
+		entry.CustomBodies.Clear();
+	}
+
+	void CleanupFixedRagdolls()
+	{
+		foreach ( var entry in _fixedRagdolls )
+			DestroyRagdollEntry( entry );
+		_fixedRagdolls.Clear();
 	}
 
 	void HostUpdate()
@@ -1165,4 +1524,17 @@ public sealed class PillPlayer : Component
 		if ( _behavior.IsValid() )
 			_behavior.FixedUpdatePillBehavior();
 	}
+}
+
+
+sealed class PillRagdollEntry
+{
+	public GameObject Root;
+	public SkinnedModelRenderer Visual;
+	public SkinnedModelRenderer Proxy;
+	public int SourcePelvisBone;
+	public List<Rigidbody> CustomBodies = new();
+	public List<int> CustomBoneIndices = new();
+	public List<bool> CustomHeadDriven = new();
+	public List<Transform> CustomOffsets = new();
 }

@@ -30,6 +30,16 @@ public static class PillRegistry
 		return pills.ToArray();
 	}
 
+	/// <summary>True when this pill has no mount requirement, or its required mount is actually mounted.</summary>
+	public static bool IsAvailable( PillDefinition def )
+	{
+		if ( def == null ) return false;
+		if ( string.IsNullOrWhiteSpace( def.RequiredMount ) ) return true;
+
+		var mount = Sandbox.Mounting.Directory.Get( def.RequiredMount );
+		return mount != null && mount.IsMounted;
+	}
+
 	public static PillDefinition Get( string id )
 	{
 		if ( string.IsNullOrEmpty( id ) ) return null;

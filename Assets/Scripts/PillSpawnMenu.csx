@@ -15,6 +15,8 @@ public sealed class PillsPage : BaseSpawnMenu
 
 		foreach ( var def in PillRegistry.GetAll() )
 		{
+			if ( !PillRegistry.IsAvailable( def ) ) continue;
+
 			var pack = def.Pack;
 			if ( string.IsNullOrEmpty( pack ) ) pack = "Pills";
 			if ( !seen.Add( pack ) ) continue;

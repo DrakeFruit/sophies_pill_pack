@@ -11,8 +11,8 @@
   "PackageReferences": [],
   "EditorReferences": null,
   "Mounts": [
-    "hl1",
-    "hl2"
+    "hl2",
+    "ep1"
   ],
   "IsStandaloneOnly": false,
   "AI": {

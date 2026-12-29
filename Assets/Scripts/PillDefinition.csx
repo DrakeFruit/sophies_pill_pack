@@ -77,7 +77,7 @@ public sealed class PillDefinition : GameResource
 	public bool DamageIndicators { get; set; } = true;
 
 	/// <summary>Adds SandboxVoice.</summary>
-	public bool Voice { get; set; }
+	public bool Voice { get; set; } = true;
 
 	/// <summary>Adds the world nameplate.</summary>
 	public bool Nameplate { get; set; }
@@ -95,7 +95,7 @@ public sealed class PillDefinition : GameResource
 	public bool MoveModeLadder { get; set; } = true;
 
 	/// <summary>Adds the engine's noclip movement mode.</summary>
-	public bool MoveModeNoclip { get; set; }
+	public bool MoveModeNoclip { get; set; } = true;
 
 	/// <summary>Adds the engine's sit movement mode.</summary>
 	public bool MoveModeSit { get; set; }

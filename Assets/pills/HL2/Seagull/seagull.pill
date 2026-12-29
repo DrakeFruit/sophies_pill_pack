@@ -1,5 +1,5 @@
 {
-  "Pack": "GMod",
+  "Pack": "Half-Life 2",
   "Faction": "Player",
   "Name": "Seagull",
   "Description": "A noisy seagull. Peck things and fly around.",
@@ -41,9 +41,9 @@
       "CacheToDisk": true,
       "FormatOverride": null
     },
-    "compiled": null
+    "compiled": "textures/generated/imagefile/45accb3f7f779c2c.vtex"
   },
-  "AutoThumbnail": true,
+  "AutoThumbnail": false,
   "Prefab": {
     "Id": "4ae47920-c058-4fa4-b48d-a121bce3b624",
     "Path": "pills/hl2/seagull/seagull.prefab"
@@ -57,13 +57,13 @@
   "FallDamage": false,
   "Carry": false,
   "DamageIndicators": true,
-  "Voice": false,
+  "Voice": true,
   "Nameplate": false,
   "Flashlight": false,
   "MoveModeWalk": false,
   "MoveModeSwim": true,
   "MoveModeLadder": true,
-  "MoveModeNoclip": false,
+  "MoveModeNoclip": true,
   "MoveModeSit": false,
   "Health": 5,
   "WalkSpeed": 75,

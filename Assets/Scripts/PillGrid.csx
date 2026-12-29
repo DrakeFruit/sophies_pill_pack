@@ -18,7 +18,8 @@ public sealed class PillGridPanel : Panel
 		var items = new List<object>();
 		foreach ( var def in PillRegistry.GetAll() )
 		{
-			if ( def.Pack == pack ) items.Add( def );
+			if ( def.Pack != pack || !PillRegistry.IsAvailable( def ) ) continue;
+			items.Add( def );
 		}
 
 		var iconSize = SpawnMenuIconSizeExtensions.Current;
