@@ -15,9 +15,9 @@ public sealed class PillPlayer : Component
 	[Sync( SyncFlags.FromHost )]
 	public string ActivePillId { get; set; } = "";
 
-	public bool IsMorphed => !string.IsNullOrEmpty( ActivePillId );
+	public bool IsMorphed => Networking.IsHost ? !string.IsNullOrEmpty( ActivePillId ) : !string.IsNullOrEmpty( _clientPillId );
 
-	public PillDefinition ActivePill => PillRegistry.Get( ActivePillId );
+	public PillDefinition ActivePill => PillRegistry.Get( Networking.IsHost ? ActivePillId : _clientPillId );
 
 	/// <summary>The pill's body while morphed, or null.</summary>
 	public GameObject PillBody => _pillBody;
@@ -135,19 +135,29 @@ public sealed class PillPlayer : Component
 	// ---------------------------------------------------------------------
 
 	/// <summary>Ask the host to morph this player into the given pill.</summary>
-	[Rpc.Host]
 	public void RequestApply( string pillId )
 	{
-		if ( Rpc.Caller is not null && Rpc.Caller != Network.Owner ) return;
-		ApplyHost( PillRegistry.Get( pillId ) );
+		if ( Networking.IsHost )
+		{
+			ApplyHost( PillRegistry.Get( pillId ) );
+			return;
+		}
+
+		var net = PillNetwork.FindFor( Network.Owner );
+		if ( net != null ) net.RequestApply( pillId );
 	}
 
 	/// <summary>Ask the host to end the current pill and restore the player.</summary>
-	[Rpc.Host]
 	public void RequestRestore()
 	{
-		if ( Rpc.Caller is not null && Rpc.Caller != Network.Owner ) return;
-		RestoreHost();
+		if ( Networking.IsHost )
+		{
+			RestoreHost();
+			return;
+		}
+
+		var net = PillNetwork.FindFor( Network.Owner );
+		if ( net != null ) net.RequestRestore();
 	}
 
 	/// <summary>Submit an action string to this pill's behavior on the host.</summary>
@@ -156,16 +166,30 @@ public sealed class PillPlayer : Component
 		if ( string.IsNullOrWhiteSpace( action ) || !IsMorphed ) return;
 
 		if ( Networking.IsHost )
+		{
 			DispatchBehaviorAction( action );
-		else
-			RequestBehaviorAction( action );
+			return;
+		}
+
+		var net = PillNetwork.FindFor( Network.Owner );
+		if ( net != null ) net.RequestBehaviorAction( action );
 	}
 
-	[Rpc.Host]
-	public void RequestBehaviorAction( string action )
+	internal void HostApplyFromNetwork( string pillId )
 	{
-		if ( (Rpc.Caller is not null && Rpc.Caller != Network.Owner) || string.IsNullOrWhiteSpace( action ) || !IsMorphed ) return;
+		if ( !Networking.IsHost ) return;
+		ApplyHost( PillRegistry.Get( pillId ) );
+	}
 
+	internal void HostRestoreFromNetwork()
+	{
+		if ( !Networking.IsHost ) return;
+		RestoreHost();
+	}
+
+	internal void HostActionFromNetwork( string action )
+	{
+		if ( !Networking.IsHost ) return;
 		DispatchBehaviorAction( action );
 	}
 
@@ -258,6 +282,14 @@ public sealed class PillPlayer : Component
 		{
 			ApplyPillBodyKit( body, def );
 			ApplyControllerOverrides( body, def );
+
+			// Identify the pill on the networked body itself, so clients can detect morphs even
+			// though PillPlayer is added to PlayerData at runtime and its sync state is local.
+			foreach ( var behavior in body.Components.GetAll<PillBehavior>( FindMode.EverythingInSelf | FindMode.InDescendants ) )
+			{
+				if ( behavior.IsValid() )
+					behavior.PillId = def.ResourceName;
+			}
 
 			if ( !body.NetworkSpawn( owner ) )
 				throw new Exception( "the body could not be network-spawned" );
@@ -465,6 +497,14 @@ public sealed class PillPlayer : Component
 		_savedInventoryEnabled.Clear();
 		_savedActiveItem = null;
 		_inventoryStorage = null;
+
+		// On a client observing another player, don't reparent or disable their networked inventory items;
+		// hiding the human's child hierarchy is enough for the remote view.
+		if ( !Networking.IsHost && _humanPlayer != null && _humanPlayer.Network.Owner != Connection.Local )
+		{
+			_originalInventory = null;
+			return;
+		}
 
 		if ( _originalInventory == null || !_originalInventory.IsValid() ) return;
 
@@ -981,6 +1021,8 @@ public sealed class PillPlayer : Component
 			if ( component is not PillBehavior behavior ) continue;
 
 			_behavior = behavior;
+			if ( Networking.IsHost && def != null )
+				behavior.PillId = def.ResourceName;
 			behavior.AttachTo( this );
 			break;
 		}
@@ -1463,9 +1505,23 @@ public sealed class PillPlayer : Component
 
 	void ClientUpdate()
 	{
-		if ( !IsMorphed )
+		if ( _stalePillBody != null && (_stalePillBody.IsDestroyed || !_stalePillBody.IsValid()) )
+			_stalePillBody = null;
+
+		// PillPlayer lives on PlayerData and is created independently on every peer, so its synced
+		// ActivePillId cannot be relied on to reach remote clients. Instead detect the networked
+		// pill body owned by this connection; PillBehavior.PillId is synced on the prefab component.
+		var body = FindClientPillBody();
+		var pillId = body != null ? ReadBodyPillId( body ) : "";
+
+		if ( body != null && string.IsNullOrEmpty( pillId ) && !string.IsNullOrEmpty( ActivePillId ) )
+			pillId = ActivePillId;
+
+		if ( body == null || string.IsNullOrEmpty( pillId ) )
 		{
-			var wasMorphed = _wasMorphed;
+			if ( body != null ) return; // body just arrived; wait for its synced pill id
+
+			var hadMorph = _wasMorphed || _humanParked || _humanRootParked || (_pillBody != null && _pillBody.IsValid());
 			_wasMorphed = false;
 
 			if ( _pillBody != null && _pillBody.IsValid() )
@@ -1474,7 +1530,7 @@ public sealed class PillPlayer : Component
 			_clientPillId = "";
 			_stalePillBody = null;
 
-			if ( wasMorphed || _humanParked || _humanRootParked )
+			if ( hadMorph )
 			{
 				var transform = _human != null && _human.IsValid() ? _human.WorldTransform : WorldTransform;
 				if ( _human != null && _human.IsValid() && !_human.IsDestroyed )
@@ -1488,7 +1544,7 @@ public sealed class PillPlayer : Component
 
 		_wasMorphed = true;
 
-		if ( _clientPillId != ActivePillId )
+		if ( _clientPillId != pillId || _pillBody != body )
 		{
 			if ( _humanParked || _humanRootParked )
 			{
@@ -1497,27 +1553,14 @@ public sealed class PillPlayer : Component
 				UnparkHumanInternal( transform );
 			}
 
-			if ( _pillBody != null && _pillBody.IsValid() )
+			if ( _pillBody != null && _pillBody.IsValid() && _pillBody != body )
 				_stalePillBody = _pillBody;
 			ClearPillBody( false );
-			_clientPillId = ActivePillId;
-		}
-
-		if ( _stalePillBody != null && (_stalePillBody.IsDestroyed || !_stalePillBody.IsValid()) )
-			_stalePillBody = null;
-
-		if ( _pillBody != null && (_pillBody.IsDestroyed || !_pillBody.IsValid()) )
-			ClearPillBody( false );
-
-		var body = _pillBody;
-		if ( body == null || !body.IsValid() )
-		{
-			body = FindClientPillBody();
-			if ( body == null || body == _stalePillBody ) return;
 			_pillBody = body;
+			_clientPillId = pillId;
 		}
 
-		var def = ActivePill;
+		var def = PillRegistry.Get( pillId );
 		if ( def == null ) return;
 
 		if ( _parkedPillBody != body && !_humanParked && !_humanRootParked )
@@ -1535,6 +1578,19 @@ public sealed class PillPlayer : Component
 			AttachBehavior( body, def );
 	}
 
+	static string ReadBodyPillId( GameObject body )
+	{
+		if ( body == null || !body.IsValid() ) return "";
+
+		foreach ( var behavior in body.Components.GetAll<PillBehavior>( FindMode.EverythingInSelf | FindMode.InDescendants ) )
+		{
+			if ( behavior.IsValid() && !string.IsNullOrEmpty( behavior.PillId ) )
+				return behavior.PillId;
+		}
+
+		return "";
+	}
+
 	GameObject FindClientPillBody()
 	{
 		// Find the networked body carrying a PillBehavior owned by this connection. This works for
@@ -1548,6 +1604,7 @@ public sealed class PillPlayer : Component
 
 			var root = go.Root;
 			if ( root == null || !root.IsValid() || root.IsDestroyed ) continue;
+			if ( root == _stalePillBody ) continue;
 			if ( root.Network.Owner != Network.Owner ) continue;
 
 			return root;

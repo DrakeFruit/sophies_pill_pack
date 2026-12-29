@@ -36,7 +36,41 @@ public sealed class PillSystem : GameObjectSystem
 
 		if ( !Networking.IsHost ) return;
 
+		EnsurePillNetworks( players );
 		UpdateFactions( players );
+	}
+
+	void EnsurePillNetworks( Player[] players )
+	{
+		foreach ( var player in players )
+		{
+			if ( player == null || !player.IsValid() || !player.PlayerData.IsValid() ) continue;
+
+			var owner = player.PlayerData.Network.Owner;
+			if ( owner == null ) continue;
+			if ( PillNetwork.FindFor( owner ) != null ) continue;
+
+			var go = new GameObject( true, "Pill Network" );
+			var type = Game.TypeLibrary.GetType( typeof( PillNetwork ) );
+			var net = type != null ? go.Components.Create( type ) as PillNetwork : null;
+			if ( net == null || !go.NetworkSpawn( owner ) )
+			{
+				if ( go.IsValid() ) go.Destroy();
+				continue;
+			}
+
+			go.Network.SetOwnerTransfer( OwnerTransfer.Fixed );
+		}
+
+		foreach ( var component in Game.ActiveScene.GetAllComponents( typeof( PillNetwork ) ) )
+		{
+			var net = component as PillNetwork;
+			if ( net == null || !net.IsValid() || !net.GameObject.IsValid() ) continue;
+			var owner = net.Network.Owner;
+			if ( owner == null ) continue;
+			if ( PlayerData.For( owner ) != null ) continue;
+			net.GameObject.Destroy();
+		}
 	}
 
 	/// <summary>

@@ -6,6 +6,10 @@
 [Category( "Pills" )]
 public class PillBehavior : Component
 {
+	/// <summary>Resource name of the pill this body belongs to. Synced so clients can identify the body without PillPlayer sync.</summary>
+	[Sync( SyncFlags.FromHost )]
+	public string PillId { get; set; } = "";
+
 	/// <summary>The active pill/player runtime this behavior belongs to.</summary>
 	public PillPlayer Pill { get; private set; }
 
@@ -98,12 +102,53 @@ public class PillBehavior : Component
 	}
 
 	/// <summary>
-	/// Broadcast a behavior sound from the pill player. Playback follows the player until the sound ends.
-	/// This only has an effect on the host.
+	/// Broadcast a behavior sound from this networked pill body. Playback follows the body until the
+	/// sound ends. This only has an effect on the host.
 	/// </summary>
 	protected void PlaySound( string soundPath )
 	{
-		if ( Pill.IsValid() )
-			Pill.PlayBehaviorSound( soundPath );
+		if ( !Networking.IsHost || string.IsNullOrEmpty( soundPath ) || !GameObject.IsValid() ) return;
+
+		BroadcastPillSound( soundPath, GameObject.WorldPosition );
+	}
+
+	[Rpc.Broadcast( NetFlags.HostOnly | NetFlags.Reliable )]
+	void BroadcastPillSound( string soundPath, Vector3 position )
+	{
+		if ( string.IsNullOrEmpty( soundPath ) || !GameObject.IsValid() ) return;
+
+		SoundHandle handle;
+		if ( soundPath.EndsWith( ".wav", StringComparison.OrdinalIgnoreCase ) )
+		{
+			// Mounted GoldSrc WAVs are registered as WAV-backed .vsnd resources, e.g.
+			// mount://hl1/valve/sound/headcrab/hc_idle1.wav.vsnd.
+			var soundFilePath = soundPath.StartsWith( "mount://", StringComparison.OrdinalIgnoreCase )
+				? soundPath + ".vsnd"
+				: soundPath;
+			var soundFile = SoundFile.Load( soundFilePath );
+			if ( soundFile is null )
+			{
+				if ( Networking.IsHost )
+					Log.Warning( $"Pill sound file not found: '{soundPath}'." );
+				return;
+			}
+
+			handle = Sound.PlayFile( soundFile );
+			if ( handle.IsValid() )
+			{
+				handle.Position = position + Vector3.Up * 50f;
+				handle.Distance = 500f;
+			}
+		}
+		else
+		{
+			handle = Sound.Play( soundPath, position + Vector3.Up * 50f );
+		}
+
+		if ( !handle.IsValid() ) return;
+
+		handle.Parent = GameObject;
+		handle.FollowParent = true;
+		handle.LocalTransform = new Transform( Vector3.Up * 50f );
 	}
 }
