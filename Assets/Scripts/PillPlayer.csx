@@ -699,10 +699,12 @@ public sealed class PillPlayer : Component
 		child.Enabled = enabled;
 		if ( !enabled ) return;
 
-		var light = child.Components.Get<SpotLight>();
+		// The human prefab keeps its flashlight SpotLight disabled while off, so look it up
+		// including disabled components rather than creating a second, always-enabled light.
+		var light = child.Components.Get<SpotLight>( true );
 		if ( light == null )
 		{
-			light = child.Components.Create<SpotLight>();
+			light = child.Components.Create<SpotLight>( false );
 			light.Radius = 1500f;
 			light.ConeInner = 20f;
 			light.ConeOuter = 42f;
@@ -710,7 +712,7 @@ public sealed class PillPlayer : Component
 			light.Shadows = true;
 		}
 
-		var flashlight = child.Components.Get<PlayerFlashlight>();
+		var flashlight = child.Components.Get<PlayerFlashlight>( true );
 		if ( flashlight == null )
 		{
 			flashlight = child.Components.Create<PlayerFlashlight>();
