@@ -60,29 +60,14 @@ public sealed class PillSystem : GameObjectSystem
 				var def = pill != null && pill.IsMorphed ? pill.ActivePill : null;
 				var custom = def != null && def.Faction != PillFaction.Player;
 
-				var index = FindOverride( npc, player.GameObject );
+				// Source 1 NPCs resolve combat targets through the PlayerController on the pill root,
+				// while the engine and older checks may use the human object itself. Override both.
+				UpdateOverride( npc, player.GameObject, custom, def );
 
-				if ( custom )
+				var body = pill != null && pill.IsMorphed ? pill.PillBody : null;
+				if ( body != null && body.IsValid() && body != player.GameObject )
 				{
-					var stance = GetStance( npc.Faction, def.Faction );
-
-					if ( index < 0 )
-					{
-						_overrideNpcs.Add( npc );
-						_overridePlayers.Add( player.GameObject );
-						npc.SetRelationship( player.GameObject, stance );
-					}
-					else if ( npc.GetDisposition( player.GameObject ) != stance )
-					{
-						// Keep the override in place even if combat tried to make them hostile.
-						npc.SetRelationship( player.GameObject, stance );
-					}
-				}
-				else if ( index >= 0 )
-				{
-					npc.ClearRelationship( player.GameObject );
-					_overrideNpcs.RemoveAt( index );
-					_overridePlayers.RemoveAt( index );
+					UpdateOverride( npc, body, custom, def );
 				}
 			}
 		}
@@ -97,6 +82,34 @@ public sealed class PillSystem : GameObjectSystem
 
 			_overrideNpcs.RemoveAt( i );
 			_overridePlayers.RemoveAt( i );
+		}
+	}
+
+	void UpdateOverride( BaseNpc npc, GameObject target, bool custom, PillDefinition def )
+	{
+		if ( target == null || !target.IsValid() ) return;
+
+		var index = FindOverride( npc, target );
+		if ( custom )
+		{
+			var stance = GetStance( npc.Faction, def.Faction );
+			if ( index < 0 )
+			{
+				_overrideNpcs.Add( npc );
+				_overridePlayers.Add( target );
+				npc.SetRelationship( target, stance, priority: 100 );
+			}
+			else if ( npc.GetDisposition( target ) != stance )
+			{
+				// Keep the override in place even if combat tried to make them hostile.
+				npc.SetRelationship( target, stance, priority: 100 );
+			}
+		}
+		else if ( index >= 0 )
+		{
+			npc.ClearRelationship( target );
+			_overrideNpcs.RemoveAt( index );
+			_overridePlayers.RemoveAt( index );
 		}
 	}
 
@@ -116,6 +129,8 @@ public sealed class PillSystem : GameObjectSystem
 	/// </summary>
 	Disposition GetStance( string npcFaction, PillFaction target )
 	{
+		if ( target == PillFaction.Neutral ) return Disposition.Neutral;
+
 		if ( npcFaction == Factions.Ally )
 		{
 			if ( target == PillFaction.Player ) return Disposition.Friendly;

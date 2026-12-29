@@ -1,6 +1,6 @@
 {
   "Pack": "Half-Life 2",
-  "Faction": "Player",
+  "Faction": "Neutral",
   "Name": "Pigeon",
   "Description": "A city pigeon. Peck things and fly around.",
   "Icon": "flutter_dash",

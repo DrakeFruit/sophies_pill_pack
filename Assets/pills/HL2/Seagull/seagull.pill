@@ -1,6 +1,6 @@
 {
   "Pack": "Half-Life 2",
-  "Faction": "Player",
+  "Faction": "Neutral",
   "Name": "Seagull",
   "Description": "A noisy seagull. Peck things and fly around.",
   "Icon": "flutter_dash",

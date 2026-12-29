@@ -419,6 +419,25 @@ public sealed class PillPlayer : Component
 		_human.LocalPosition = Vector3.Zero;
 		_human.LocalRotation = Rotation.Identity;
 
+		// Source 1 NPCs resolve a hit to the PlayerController's GameObject (the pill root) and look
+		// for IDamageable there, while our Player stays on the parked human child. Use the engine's
+		// native damageable Prop on the root and forward the damage it takes to the real Player.
+		var damageProxy = body.Components.Get<Prop>();
+		if ( damageProxy == null )
+			damageProxy = body.Components.Create<Prop>();
+		if ( damageProxy != null )
+		{
+			damageProxy.Health = 1000000000f;
+			damageProxy.IsStatic = true;
+			damageProxy.OnPropTakeDamage = damage =>
+			{
+				if ( player == null || !player.IsValid() || player.Health <= 0f )
+					return;
+
+				damageProxy.Health = 1000000000f;
+				player.OnDamage( damage );
+			};
+		}
 	}
 
 	void SnapshotAndClearInventory()

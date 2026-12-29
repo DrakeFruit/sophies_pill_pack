@@ -6,6 +6,8 @@ public enum PillFaction
 	Enemy,
 	Citizen,
 	Monster,
+	/// <summary>Nobody treats you as an enemy; NPCs leave you alone unless directly provoked.</summary>
+	Neutral,
 }
 
 /// <summary>
