@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 
 /// <summary>
-/// Finds every <see cref="PillDefinition"/> resource on the mounted filesystem (any .pill file under
-/// a "pills" folder), so any pill pack can add pills just by shipping .pill files.
+/// Finds every <see cref="PillDefinition"/> resource, including pills shipped by other addons.
+/// Scans both source <c>.pill</c> files (editor) and compiled <c>.pill_c</c> files (published games).
 /// </summary>
 public static class PillRegistry
 {
@@ -14,13 +14,8 @@ public static class PillRegistry
 		var pills = new List<PillDefinition>();
 		var seen = new List<string>();
 
-		foreach ( var file in FileSystem.Mounted.FindFile( Folder, "*.pill", true ) )
+		foreach ( var path in FindPillPaths() )
 		{
-			// FindFile returns paths relative to the searched folder.
-			var path = file.Replace( '\\', '/' );
-			if ( !path.StartsWith( Folder + "/", StringComparison.OrdinalIgnoreCase ) )
-				path = Folder + "/" + path;
-
 			var def = GameResource.Load<PillDefinition>( path );
 			if ( def == null ) continue;
 
@@ -46,6 +41,39 @@ public static class PillRegistry
 		}
 
 		return null;
+	}
+
+	static List<string> FindPillPaths()
+	{
+		var paths = new List<string>();
+
+		foreach ( var file in FileSystem.Mounted.FindFile( Folder, "*.pill", true ) )
+			AddPath( paths, NormalizePath( file ) );
+
+		// Published addon packages ship compiled resources only.
+		foreach ( var file in FileSystem.Mounted.FindFile( Folder, "*.pill_c", true ) )
+		{
+			var path = NormalizePath( file );
+			if ( path.EndsWith( "_c", StringComparison.OrdinalIgnoreCase ) )
+				path = path.Substring( 0, path.Length - 2 );
+			AddPath( paths, path );
+		}
+
+		return paths;
+	}
+
+	static void AddPath( List<string> paths, string path )
+	{
+		if ( ContainsIgnoreCase( paths, path ) ) return;
+		paths.Add( path );
+	}
+
+	static string NormalizePath( string file )
+	{
+		var path = file.Replace( '\\', '/' ).TrimStart( '/' );
+		if ( !path.StartsWith( Folder + "/", StringComparison.OrdinalIgnoreCase ) )
+			path = Folder + "/" + path;
+		return path;
 	}
 
 	static bool ContainsIgnoreCase( List<string> list, string value )
