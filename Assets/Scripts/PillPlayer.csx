@@ -38,8 +38,22 @@ public sealed class PillPlayer : Component
 		renderer.UseAnimGraph = true;
 	}
 
-	/// <summary>The pill body's model renderer, if it has one.</summary>
-	public SkinnedModelRenderer PuppetRenderer => _pillBody.IsValid() ? _pillBody.GetComponentInChildren<SkinnedModelRenderer>( true ) : null;
+	/// <summary>The pill body's model renderer, if it has one. Prefers a separate Visual renderer over the controller's hidden Body renderer.</summary>
+	public SkinnedModelRenderer PuppetRenderer
+	{
+		get
+		{
+			if ( !_pillBody.IsValid() ) return null;
+
+			foreach ( var renderer in _pillBody.Components.GetAll<SkinnedModelRenderer>( FindMode.EverythingInSelfAndDescendants ) )
+			{
+				if ( renderer.IsValid() && renderer.GameObject.Name == "Visual" )
+					return renderer;
+			}
+
+			return _pillBody.GetComponentInChildren<SkinnedModelRenderer>( true );
+		}
+	}
 
 	// Shared state (each peer has its own PillPlayer instance on the PlayerData object).
 	GameObject _pillBody;
@@ -1189,6 +1203,10 @@ public sealed class PillPlayer : Component
 		if ( visual == null ) return;
 		visual.CopyFrom( originalRenderer );
 		visual.UseAnimGraph = false;
+		// The controller may use a hidden renderer (for example the manhack's offset Body);
+		// the ragdoll should always be visible.
+		visual.RenderType = ModelRenderer.ShadowRenderType.On;
+		visual.RenderOptions.Game = true;
 
 		// Re-point any clothing bone merges at the new visible renderer.
 		foreach ( var child in root.Children )
